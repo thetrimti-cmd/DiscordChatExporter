@@ -27,21 +27,25 @@ public sealed class ContinueExportRunnerTests
 {
     private sealed class TestSnackbarManager : SnackbarManager
     {
-        public override void Notify(string message, TimeSpan? duration = null) { }
+        public string? LastMessage { get; private set; }
+
+        public override void Notify(string message, TimeSpan? duration = null) =>
+            LastMessage = message;
 
         public override void Notify(
             string message,
             string actionText,
             Action actionHandler,
             TimeSpan? duration = null
-        ) { }
+        ) => LastMessage = message;
     }
 
-    private static DashboardViewModel CreateViewModel()
+    private static DashboardViewModel CreateViewModel(TestSnackbarManager? snackbarManager = null)
     {
+        snackbarManager ??= new TestSnackbarManager();
         var services = new ServiceCollection();
         services.AddSingleton<DialogManager>();
-        services.AddSingleton<SnackbarManager, TestSnackbarManager>();
+        services.AddSingleton<SnackbarManager>(snackbarManager);
         services.AddSingleton<ViewManager>();
         services.AddSingleton<ViewModelManager>();
         services.AddSingleton(TestSettingsServiceFactory.Create());
@@ -293,13 +297,72 @@ public sealed class ContinueExportRunnerTests
         }
     }
 
-    private static Channel MakeChannel(ulong id) =>
+    [Fact]
+    public void Picked_export_for_a_different_same_name_channel_is_rejected_explicitly()
+    {
+        var snackbar = new TestSnackbarManager();
+        var viewModel = CreateViewModel(snackbar);
+        var selectedChannel = MakeChannel(200, "gineral");
+        var selectedChannelsById = new Dictionary<Snowflake, Channel>
+        {
+            [selectedChannel.Id] = selectedChannel,
+        };
+        var cutoff = new ContinuationCutoff(
+            new Snowflake(100),
+            new Snowflake(1000),
+            null,
+            true,
+            10,
+            true
+        );
+
+        var target = viewModel.CreatePickedContinueTarget(
+            "gineral [100].db",
+            cutoff,
+            new Guild(new Snowflake(1), "Guild", ""),
+            selectedChannelsById
+        );
+
+        target.Should().BeNull();
+        snackbar.LastMessage.Should().Contain("channel ID 100");
+        snackbar.LastMessage.Should().Contain("gineral [200]");
+        snackbar.LastMessage.Should().Contain("same name but different IDs");
+        snackbar.LastMessage.Should().Contain("will not merge or switch");
+    }
+
+    [Fact]
+    public void Picked_export_for_the_selected_channel_keeps_that_channel()
+    {
+        var viewModel = CreateViewModel();
+        var selectedChannel = MakeChannel(200, "gineral");
+        var cutoff = new ContinuationCutoff(
+            selectedChannel.Id,
+            new Snowflake(1000),
+            null,
+            true,
+            10,
+            true
+        );
+
+        var target = viewModel.CreatePickedContinueTarget(
+            "gineral [200].db",
+            cutoff,
+            new Guild(new Snowflake(1), "Guild", ""),
+            new Dictionary<Snowflake, Channel> { [selectedChannel.Id] = selectedChannel }
+        );
+
+        target.Should().NotBeNull();
+        target!.Channel.Should().BeSameAs(selectedChannel);
+        target.Cutoff.ChannelId.Should().Be(selectedChannel.Id);
+    }
+
+    private static Channel MakeChannel(ulong id, string? name = null) =>
         new(
             new Snowflake(id),
             ChannelKind.GuildTextChat,
             new Snowflake(1),
             null,
-            "channel-" + id,
+            name ?? "channel-" + id,
             0,
             null,
             null,

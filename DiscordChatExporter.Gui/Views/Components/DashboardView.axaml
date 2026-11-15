@@ -266,13 +266,22 @@
                         <Style Selector="^:not(.category)">
                           <Setter Property="ToolTip.Tip">
                             <Template>
-                              <TextBlock>
-                                <Run Text="{Binding #UserControl.DataContext.LocalizationManager.LastMessageSentTooltip}" />
-                                <Run
-                                  FontWeight="SemiBold"
-                                  Text="{Binding Channel.LastMessageId, Converter={x:Static converters:SnowflakeToTimestampStringConverter.Instance}, TargetNullValue=never, Mode=OneWay}"
-                                />
-                              </TextBlock>
+                              <StackPanel>
+                                <TextBlock>
+                                  <Run Text="Channel ID: " />
+                                  <Run
+                                    FontWeight="SemiBold"
+                                    Text="{Binding Channel.Id, Mode=OneWay}"
+                                  />
+                                </TextBlock>
+                                <TextBlock>
+                                  <Run Text="{Binding #UserControl.DataContext.LocalizationManager.LastMessageSentTooltip}" />
+                                  <Run
+                                    FontWeight="SemiBold"
+                                    Text="{Binding Channel.LastMessageId, Converter={x:Static converters:SnowflakeToTimestampStringConverter.Instance}, TargetNullValue=never, Mode=OneWay}"
+                                  />
+                                </TextBlock>
+                              </StackPanel>
                             </Template>
                           </Setter>
                         </Style>
@@ -298,12 +307,15 @@
                     </materialIcons:MaterialIcon>
 
                     <!--  Channel name  -->
-                    <TextBlock
-                      Grid.Column="1"
-                      Margin="0,12"
-                      FontSize="14"
-                      Text="{Binding Channel.Name, Mode=OneWay}"
-                    />
+                    <StackPanel Grid.Column="1" Margin="0,7" Spacing="0">
+                      <TextBlock FontSize="14" Text="{Binding Channel.Name, Mode=OneWay}" />
+                      <TextBlock
+                        FontSize="10"
+                        IsVisible="{Binding !Channel.IsCategory}"
+                        Opacity="0.65"
+                        Text="{Binding Channel.Id, Mode=OneWay}"
+                      />
+                    </StackPanel>
 
                     <!--  Checkmark  -->
                     <materialIcons:MaterialIcon

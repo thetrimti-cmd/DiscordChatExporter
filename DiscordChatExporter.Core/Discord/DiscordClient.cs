@@ -787,6 +787,44 @@ public class DiscordClient(
         return response.EnumerateArray().Select(Message.Parse).LastOrDefault();
     }
 
+    public async ValueTask<Message?> TryGetMessageAsync(
+        Snowflake channelId,
+        Snowflake messageId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var url = new UrlBuilder()
+            .SetPath($"channels/{channelId}/messages")
+            .SetQueryParameter("around", messageId.ToString())
+            .SetQueryParameter("limit", "1")
+            .Build();
+
+        var response = await TryGetJsonResponseAsync(url, cancellationToken);
+        if (response is null)
+            return null;
+
+        return response
+            .Value.EnumerateArray()
+            .Select(Message.Parse)
+            .FirstOrDefault(message => message.Id == messageId);
+    }
+
+    private async ValueTask<Message?> ResolveThreadStarterMessageAsync(
+        Message message,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (message.Kind != MessageKind.ThreadStarterMessage)
+            return message;
+
+        if (message.Reference?.ChannelId is not { } channelId)
+            return null;
+        if (message.Reference?.MessageId is not { } messageId)
+            return null;
+
+        return await TryGetMessageAsync(channelId, messageId, cancellationToken);
+    }
+
     private async ValueTask<IReadOnlyList<Message>> GetMessageProbePageAfterAsync(
         Snowflake channelId,
         Snowflake after,
@@ -966,7 +1004,13 @@ public class DiscordClient(
                     );
                 }
 
-                yield return message;
+                var resolvedMessage = await ResolveThreadStarterMessageAsync(
+                    message,
+                    cancellationToken
+                );
+                if (resolvedMessage is not null)
+                    yield return resolvedMessage;
+
                 currentAfter = message.Id;
             }
         }
@@ -1042,7 +1086,12 @@ public class DiscordClient(
                     );
                 }
 
-                yield return message;
+                var resolvedMessage = await ResolveThreadStarterMessageAsync(
+                    message,
+                    cancellationToken
+                );
+                if (resolvedMessage is not null)
+                    yield return resolvedMessage;
             }
 
             currentBefore = messages.Last().Id;

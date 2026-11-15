@@ -1,0 +1,4 @@
+<Project>
+  <!-- AvaloniaStats writes telemetry state outside the build tree, which breaks hermetic builds. -->
+  <Target Name="AvaloniaStats" />
+</Project>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -122,8 +123,10 @@ public sealed class ExportContextAssetSpecs : IDisposable
         result.Should().Be("javascript:alert(1)");
     }
 
-    [Fact]
-    public async Task Download_asset_reuses_signed_discord_cdn_variants_by_normalized_url()
+    [Theory]
+    [InlineData("cdn.discordapp.com")]
+    [InlineData("media.discordapp.net")]
+    public async Task Download_asset_reuses_signed_discord_variants_by_normalized_url(string host)
     {
         var requestUrls = new List<string>();
         using var client = new HttpClient(
@@ -143,15 +146,43 @@ public sealed class ExportContextAssetSpecs : IDisposable
         var downloader = new ExportAssetDownloader(_dir, reuse: false, client);
 
         var firstPath = await downloader.DownloadAsync(
-            "https://cdn.discordapp.com/attachments/1/2/avatar.png?ex=111&is=222&hm=aaa"
+            $"https://{host}/attachments/1/2/avatar.png?ex=111&is=222&hm=aaa"
         );
         var secondPath = await downloader.DownloadAsync(
-            "https://cdn.discordapp.com/attachments/1/2/avatar.png?ex=333&is=444&hm=bbb"
+            $"https://{host}/attachments/1/2/avatar.png?ex=333&is=444&hm=bbb"
         );
 
         secondPath.Should().Be(firstPath);
         downloader.DownloadedAssetCount.Should().Be(1);
         requestUrls.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Download_asset_migrates_both_legacy_hash_casing_variants(bool uppercase)
+    {
+        const string NormalizedUrl = "https://cdn.discordapp.com/attachments/1/2/avatar.png";
+        var signedUrl = NormalizedUrl + "?ex=111&is=222&hm=aaa";
+        var hashData = SHA256.HashData(Encoding.UTF8.GetBytes(NormalizedUrl));
+        var legacyHash = uppercase
+            ? Convert.ToHexString(hashData)[..5]
+            : Convert.ToHexStringLower(hashData)[..5];
+        var legacyPath = Path.Combine(_dir, $"avatar-{legacyHash}.png");
+        await File.WriteAllTextAsync(legacyPath, "legacy asset");
+
+        using var client = new HttpClient(
+            new DelegateHttpMessageHandler(
+                (_, _) => throw new InvalidOperationException("Legacy reuse should not download.")
+            )
+        );
+        var downloader = new ExportAssetDownloader(_dir, reuse: true, client);
+
+        var migratedPath = await downloader.DownloadAsync(signedUrl);
+
+        migratedPath.Should().NotBe(legacyPath);
+        File.Exists(legacyPath).Should().BeFalse();
+        (await File.ReadAllTextAsync(migratedPath)).Should().Be("legacy asset");
     }
 
     [Fact]

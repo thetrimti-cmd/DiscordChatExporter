@@ -85,7 +85,11 @@ public sealed class HtmlRenderingSafetySpecs : IDisposable
             null
         );
 
-    private ExportContext CreateContext(string outputPath, bool shouldFormatMarkdown) =>
+    private ExportContext CreateContext(
+        string outputPath,
+        bool shouldFormatMarkdown,
+        string? channelTopic = null
+    ) =>
         new(
             new DiscordClient("fake-token"),
             new ExportRequest(
@@ -98,7 +102,7 @@ public sealed class HtmlRenderingSafetySpecs : IDisposable
                     "general",
                     null,
                     null,
-                    null,
+                    channelTopic,
                     false,
                     null
                 ),
@@ -156,6 +160,45 @@ public sealed class HtmlRenderingSafetySpecs : IDisposable
 
         html.Should().Contain("&lt;img src=x");
         html.Should().NotContain("""<img src=x onerror="alert(1)">""");
+    }
+
+    [Fact]
+    public async Task Html_export_escapes_topic_and_embed_markdown_when_formatting_is_disabled()
+    {
+        var outputPath = Path.Combine(_dir, "unformatted.html");
+        var unsafeMarkup = "<img src=x onerror=alert(1)>";
+        await using (
+            var exporter = new MessageExporter(CreateContext(outputPath, false, unsafeMarkup))
+        )
+        {
+            await exporter.ExportMessageAsync(
+                CreateMessage("embed") with
+                {
+                    Embeds =
+                    [
+                        new Embed(
+                            unsafeMarkup,
+                            EmbedKind.Rich,
+                            null,
+                            null,
+                            null,
+                            null,
+                            unsafeMarkup,
+                            [],
+                            null,
+                            [],
+                            null,
+                            null
+                        ),
+                    ],
+                }
+            );
+        }
+
+        var html = await File.ReadAllTextAsync(outputPath);
+
+        html.Should().Contain("&lt;img src=x onerror=alert(1)&gt;");
+        html.Should().NotContain(unsafeMarkup);
     }
 
     [Fact]
@@ -281,7 +324,7 @@ public sealed class HtmlRenderingSafetySpecs : IDisposable
     }
 
     [Fact]
-    public async Task Masked_markdown_links_do_not_render_active_javascript_urls()
+    public async Task Masked_markdown_links_only_activate_http_urls()
     {
         var outputPath = Path.Combine(_dir, "chat.html");
         var context = CreateContext(outputPath, true);
@@ -292,7 +335,15 @@ public sealed class HtmlRenderingSafetySpecs : IDisposable
             false
         );
 
-        html.Should().Contain("""href="#">click</a>""");
-        html.Should().NotContain("javascript:alert");
+        html.Should().NotContain("<a");
+        html.Should().Be("[click](javascript:alert(1))");
+
+        var httpHtml = await HtmlMarkdownVisitor.FormatAsync(
+            context,
+            "[safe](https://example.com/path)",
+            false
+        );
+
+        httpHtml.Should().Contain("""href="https://example.com/path">safe</a>""");
     }
 }

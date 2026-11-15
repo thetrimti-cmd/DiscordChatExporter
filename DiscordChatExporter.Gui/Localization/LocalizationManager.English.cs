@@ -40,6 +40,8 @@ public partial class LocalizationManager
                 "Continuing partitioned exports is not supported.",
             [nameof(ContinueExportFormatUnsupportedMessage)] =
                 "Continuing this file type is not supported (JSON, HTML, CSV, and SQLite are).",
+            [nameof(ContinueExportChannelMismatchMessage)] =
+                "That file belongs to channel ID {0}, but you selected {1}. Channels with the same name but different IDs are separate; Continue will not merge or switch between them. Use Export to create a new backup for the selected channel.",
             [nameof(ContinueExportSkippedTail)] = "{0} skipped (no resumable export)",
             [nameof(ContinueExportFailedTail)] = "{0} failed",
             [nameof(SettingsTooltip)] = "Settings",

@@ -450,6 +450,21 @@ public sealed class ConversionViewModelTests : IDisposable
     }
 
     [Fact]
+    public void Failed_conversion_is_not_labeled_as_best_effort()
+    {
+        var result = new ConversionResultRow(
+            "incomplete.json",
+            "incomplete.db",
+            ExportFormat.Db,
+            false,
+            false,
+            "Invalid JSON"
+        );
+
+        result.FidelityText.Should().Be("Not converted");
+    }
+
+    [Fact]
     public async Task Convert_does_not_label_legacy_inline_emoji_metadata_as_conversion_data()
     {
         var json = WriteJson(

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using DiscordChatExporter.Core.Discord;
 using DiscordChatExporter.Core.Discord.Data;
+using DiscordChatExporter.Core.Exceptions;
 using DiscordChatExporter.Core.Exporting.Conversion;
 using DiscordChatExporter.Core.Utils;
 using PowerKit.Extensions;
@@ -110,13 +111,32 @@ internal class ExportContext(DiscordClient discord, ExportRequest request, bool 
             return;
         }
 
-        var member = await Discord.TryGetGuildMemberAsync(Request.Guild.Id, id, cancellationToken);
+        Member? member;
+        try
+        {
+            member = await Discord.TryGetGuildMemberAsync(Request.Guild.Id, id, cancellationToken);
+        }
+        catch (DiscordChatExporterException ex) when (!ex.IsFatal)
+        {
+            member = null;
+        }
 
         // User may have left the guild since they were mentioned.
         // Create a dummy member object based on the user info.
         if (member is null)
         {
-            var user = fallbackUser ?? await Discord.TryGetUserAsync(id, cancellationToken);
+            var user = fallbackUser;
+            if (user is null)
+            {
+                try
+                {
+                    user = await Discord.TryGetUserAsync(id, cancellationToken);
+                }
+                catch (DiscordChatExporterException ex) when (!ex.IsFatal)
+                {
+                    user = null;
+                }
+            }
 
             // User may have been deleted since they were mentioned
             if (user is not null)

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using DiscordChatExporter.Core.Discord;
@@ -33,7 +34,10 @@ public sealed class MessageExporterDisposeSpecs : IDisposable
         }
     }
 
-    private static ExportContext CreateContext(string outputPath) =>
+    private static ExportContext CreateContext(
+        string outputPath,
+        ExportFormat format = ExportFormat.Json
+    ) =>
         new(
             new DiscordClient("fake-token"),
             new ExportRequest(
@@ -52,7 +56,7 @@ public sealed class MessageExporterDisposeSpecs : IDisposable
                 ),
                 outputPath,
                 null,
-                ExportFormat.Json,
+                format,
                 null,
                 null,
                 PartitionLimit.Null,
@@ -102,6 +106,86 @@ public sealed class MessageExporterDisposeSpecs : IDisposable
         await exporter.DisposeAsync(cancellation.Token);
 
         File.Exists(outputPath).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Abort_removes_partial_temp_file_and_preserves_existing_export()
+    {
+        var outputPath = Path.Combine(_dir, "existing.json");
+        await File.WriteAllTextAsync(outputPath, "existing export", CancellationToken.None);
+        var exporter = new MessageExporter(CreateContext(outputPath));
+        var author = CreateUser(1, "alice");
+
+        await exporter.ExportMessageAsync(
+            CreateMessage(100, author, DateTimeOffset.UnixEpoch),
+            CancellationToken.None
+        );
+
+        (await File.ReadAllTextAsync(outputPath, CancellationToken.None))
+            .Should()
+            .Be("existing export");
+
+        await exporter.AbortAsync();
+
+        (await File.ReadAllTextAsync(outputPath, CancellationToken.None))
+            .Should()
+            .Be("existing export");
+        Directory.EnumerateFiles(_dir, "*.exporting.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Abort_removes_partial_temp_file_for_a_new_export()
+    {
+        var outputPath = Path.Combine(_dir, "new.json");
+        var exporter = new MessageExporter(CreateContext(outputPath));
+        var author = CreateUser(1, "alice");
+
+        await exporter.ExportMessageAsync(
+            CreateMessage(100, author, DateTimeOffset.UnixEpoch),
+            CancellationToken.None
+        );
+        await exporter.AbortAsync();
+
+        File.Exists(outputPath).Should().BeFalse();
+        Directory.EnumerateFiles(_dir, "*.exporting.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Abort_removes_partial_sqlite_temp_file_and_sidecars()
+    {
+        var outputPath = Path.Combine(_dir, "new.db");
+        var exporter = new MessageExporter(CreateContext(outputPath, ExportFormat.Db));
+        var author = CreateUser(1, "alice");
+
+        await exporter.ExportMessageAsync(
+            CreateMessage(100, author, DateTimeOffset.UnixEpoch),
+            CancellationToken.None
+        );
+        await exporter.AbortAsync();
+
+        File.Exists(outputPath).Should().BeFalse();
+        Directory.EnumerateFiles(_dir, "*.exporting.tmp*").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Successful_dispose_atomically_commits_a_complete_json_export()
+    {
+        var outputPath = Path.Combine(_dir, "complete.json");
+        var exporter = new MessageExporter(CreateContext(outputPath));
+        var author = CreateUser(1, "alice");
+
+        await exporter.ExportMessageAsync(
+            CreateMessage(100, author, DateTimeOffset.UnixEpoch),
+            CancellationToken.None
+        );
+        File.Exists(outputPath).Should().BeFalse();
+
+        await exporter.DisposeAsync();
+
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(outputPath));
+        document.RootElement.GetProperty("messageCount").GetInt64().Should().Be(1);
+        document.RootElement.TryGetProperty("conversionData", out _).Should().BeTrue();
+        Directory.EnumerateFiles(_dir, "*.exporting.tmp").Should().BeEmpty();
     }
 
     [Fact]

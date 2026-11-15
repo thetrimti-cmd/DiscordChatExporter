@@ -477,5 +477,8 @@ public sealed record ConversionResultRow(
 {
     public string FormatName => Format.GetDisplayName();
 
-    public string FidelityText => HasConversionData ? "Full fidelity" : "Best effort";
+    public string FidelityText =>
+        !IsSuccess ? "Not converted"
+        : HasConversionData ? "Full fidelity"
+        : "Best effort";
 }

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using DiscordChatExporter.Core.Discord;
 using DiscordChatExporter.Core.Discord.Data;
 using DiscordChatExporter.Core.Exporting.Partitioning;
+using DiscordChatExporter.Core.Utils;
 
 namespace DiscordChatExporter.Core.Exporting;
 
@@ -14,6 +15,7 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
 {
     private int _partitionIndex;
     private MessageWriter? _writer;
+    private string? _currentTempFilePath;
     private bool _hasWriterInitializationFailed;
 
     private readonly List<MutableFileStats> _files = [];
@@ -58,19 +60,34 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
 
         Directory.CreateDirectory(context.Request.OutputDirPath);
         var filePath = GetPartitionFilePath(context.Request.OutputFilePath, _partitionIndex);
+        var tempFilePath = AtomicFile.CreateSiblingTempPath(filePath, ".exporting.tmp");
 
-        var writer = CreateMessageWriter(filePath, context.Request.Format, context);
+        MessageWriter? writer = null;
         try
         {
+            writer = CreateMessageWriter(tempFilePath, context.Request.Format, context);
             await writer.WritePreambleAsync(cancellationToken);
         }
         catch
         {
             _hasWriterInitializationFailed = true;
-            await writer.DisposeAsync();
+            if (writer is not null)
+            {
+                try
+                {
+                    await writer.DisposeAsync();
+                }
+                catch
+                {
+                    // Preserve the initialization failure.
+                }
+            }
+
+            DeleteTempArtifacts(tempFilePath);
             throw;
         }
 
+        _currentTempFilePath = tempFilePath;
         _currentFile = new MutableFileStats(filePath);
         _files.Add(_currentFile);
 
@@ -79,18 +96,37 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
 
     private async ValueTask UninitializeWriterAsync(CancellationToken cancellationToken = default)
     {
-        if (_writer is not null)
+        if (_writer is null)
+            return;
+
+        var writer = _writer;
+        var tempFilePath = _currentTempFilePath!;
+        var destinationFilePath = _currentFile!.FilePath;
+        try
         {
             try
             {
-                await _writer.WritePostambleAsync(cancellationToken);
+                await writer.WritePostambleAsync(cancellationToken);
             }
             // Writer must be disposed, even if it fails to write the postamble
             finally
             {
-                await _writer.DisposeAsync();
+                await writer.DisposeAsync();
                 _writer = null;
             }
+
+            if (File.Exists(destinationFilePath))
+                AtomicFile.ReplaceWithBackupCleanup(tempFilePath, destinationFilePath);
+            else
+                File.Move(tempFilePath, destinationFilePath);
+
+            _currentTempFilePath = null;
+        }
+        catch
+        {
+            DeleteTempArtifacts(tempFilePath);
+            _currentTempFilePath = null;
+            throw;
         }
     }
 
@@ -99,8 +135,20 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
         if (_writer is null)
             return;
 
-        await _writer.DisposeAsync();
+        var writer = _writer;
+        var tempFilePath = _currentTempFilePath;
         _writer = null;
+        _currentTempFilePath = null;
+
+        try
+        {
+            await writer.DisposeAsync();
+        }
+        finally
+        {
+            if (tempFilePath is not null)
+                DeleteTempArtifacts(tempFilePath);
+        }
     }
 
     public async ValueTask ExportMessageAsync(
@@ -133,6 +181,21 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
 
     public async ValueTask DisposeAsync() => await DisposeAsync(CancellationToken.None);
 
+    private static void DeleteTempArtifacts(string tempFilePath)
+    {
+        foreach (var path in new[] { tempFilePath, tempFilePath + "-wal", tempFilePath + "-shm" })
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A failed cleanup must not hide the original export failure.
+            }
+        }
+    }
+
     private sealed class MutableFileStats(string filePath)
     {
         private long _count;
@@ -140,6 +203,8 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
         private DateTimeOffset? _firstTs;
         private Snowflake? _lastId;
         private DateTimeOffset? _lastTs;
+
+        public string FilePath { get; } = filePath;
 
         public void Record(Message message)
         {
@@ -159,7 +224,7 @@ internal partial class MessageExporter(ExportContext context) : IAsyncDisposable
         }
 
         public ExportedFile ToExportedFile() =>
-            new(filePath, _count, _firstId, _firstTs, _lastId, _lastTs);
+            new(FilePath, _count, _firstId, _firstTs, _lastId, _lastTs);
 
         private static bool IsBefore(Message message, DateTimeOffset? timestamp, Snowflake? id) =>
             timestamp is null

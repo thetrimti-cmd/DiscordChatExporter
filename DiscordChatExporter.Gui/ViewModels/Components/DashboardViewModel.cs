@@ -1510,9 +1510,33 @@ public partial class DashboardViewModel : ViewModelBase
             return null;
         }
 
-        var channel = selectedChannelsById.TryGetValue(cutoff.ChannelId, out var selectedChannel)
-            ? selectedChannel
-            : await _discord!.GetChannelAsync(cutoff.ChannelId, cancellationToken);
+        return CreatePickedContinueTarget(filePath, cutoff, selectedGuild, selectedChannelsById);
+    }
+
+    internal ResolvedContinueTarget? CreatePickedContinueTarget(
+        string filePath,
+        ContinuationCutoff cutoff,
+        Guild selectedGuild,
+        IReadOnlyDictionary<Snowflake, Channel> selectedChannelsById
+    )
+    {
+        if (!selectedChannelsById.TryGetValue(cutoff.ChannelId, out var channel))
+        {
+            var selectedChannelLabels = string.Join(
+                ", ",
+                selectedChannelsById.Values.Select(c => $"{c.Name} [{c.Id}]")
+            );
+
+            _snackbarManager.Notify(
+                string.Format(
+                        LocalizationManager.ContinueExportChannelMismatchMessage,
+                        cutoff.ChannelId,
+                        selectedChannelLabels
+                    )
+                    .TrimEnd('.')
+            );
+            return null;
+        }
 
         return new ResolvedContinueTarget(
             channel,

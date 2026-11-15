@@ -96,6 +96,7 @@ public partial class LocalizationManager
     public string ContinueExportReverseUnsupportedMessage => Get();
     public string ContinueExportPartitionedUnsupportedMessage => Get();
     public string ContinueExportFormatUnsupportedMessage => Get();
+    public string ContinueExportChannelMismatchMessage => Get();
     public string ContinueExportSkippedTail => Get();
     public string ContinueExportFailedTail => Get();
     public string SettingsTooltip => Get();

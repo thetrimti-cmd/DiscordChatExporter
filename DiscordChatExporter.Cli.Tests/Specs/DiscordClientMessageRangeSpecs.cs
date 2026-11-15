@@ -81,6 +81,48 @@ public sealed class DiscordClientMessageRangeSpecs
         messages.Select(m => m.Id).Should().Equal(newest, firstInRange);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Thread_starter_placeholders_are_resolved_to_parent_messages(bool reverse)
+    {
+        var instant = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var baseId = Snowflake.FromDate(instant).Value;
+        var parentMessageId = new Snowflake(baseId + 1);
+        var placeholderId = new Snowflake(baseId + 2);
+        var parentChannelId = new Snowflake(456);
+
+        using var httpClient = new HttpClient(
+            new QueueHttpMessageHandler([
+                CreateUserResponse(),
+                CreateMessagesResponse(
+                    ThreadStarterJson(placeholderId, instant, parentChannelId, parentMessageId)
+                ),
+                CreateMessagesResponse(
+                    ThreadStarterJson(placeholderId, instant, parentChannelId, parentMessageId)
+                ),
+                CreateMessagesResponse(
+                    MessageJson(parentMessageId, instant, "real starter message")
+                ),
+                CreateMessagesResponse(),
+            ])
+        );
+        var discord = new DiscordClient(
+            "test-token",
+            RateLimitPreference.IgnoreAll,
+            httpClient,
+            (_, _) => ValueTask.CompletedTask
+        );
+
+        var messages = reverse
+            ? await CollectAsync(discord.GetMessagesInReverseAsync(new Snowflake(123)))
+            : await CollectAsync(discord.GetMessagesAsync(new Snowflake(123)));
+
+        messages.Should().ContainSingle();
+        messages[0].Id.Should().Be(parentMessageId);
+        messages[0].Content.Should().Be("real starter message");
+    }
+
     private static async Task<IReadOnlyList<Message>> CollectAsync(
         IAsyncEnumerable<Message> messages
     )
@@ -138,6 +180,37 @@ public sealed class DiscordClientMessageRangeSpecs
               "attachments": [],
               "embeds": [],
               "mentions": []
+            }
+            """;
+
+    private static string ThreadStarterJson(
+        Snowflake id,
+        DateTimeOffset timestamp,
+        Snowflake parentChannelId,
+        Snowflake parentMessageId
+    ) =>
+        $$"""
+            {
+              "id": "{{id}}",
+              "type": 21,
+              "flags": 0,
+              "author": {
+                "id": "10",
+                "username": "alice",
+                "global_name": "Alice",
+                "discriminator": "0",
+                "avatar": null
+              },
+              "timestamp": "{{timestamp:O}}",
+              "content": "",
+              "attachments": [],
+              "embeds": [],
+              "mentions": [],
+              "message_reference": {
+                "type": 0,
+                "channel_id": "{{parentChannelId}}",
+                "message_id": "{{parentMessageId}}"
+              }
             }
             """;
 
