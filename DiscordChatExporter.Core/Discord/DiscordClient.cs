@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -65,9 +66,19 @@ public class DiscordClient(
         }
     }
 
-    private async ValueTask<HttpResponseMessage> GetResponseAsync(
+    private ValueTask<HttpResponseMessage> GetResponseAsync(
         string url,
         TokenKind tokenKind,
+        CancellationToken cancellationToken = default
+    ) => SendRequestAsync(HttpMethod.Get, url, tokenKind, null, cancellationToken);
+
+    // configureRequest runs once per attempt (the request is rebuilt on every retry), so it is the
+    // place to attach request content and extra headers.
+    private async ValueTask<HttpResponseMessage> SendRequestAsync(
+        HttpMethod method,
+        string url,
+        TokenKind tokenKind,
+        Action<HttpRequestMessage>? configureRequest,
         CancellationToken cancellationToken = default
     )
     {
@@ -79,10 +90,7 @@ public class DiscordClient(
             return await Http.ResponseResiliencePipeline.ExecuteAsync(
                 async innerContext =>
                 {
-                    using var request = new HttpRequestMessage(
-                        HttpMethod.Get,
-                        new Uri(_baseUri, url)
-                    );
+                    using var request = new HttpRequestMessage(method, new Uri(_baseUri, url));
 
                     // Don't validate because the token can have special characters
                     // https://github.com/Tyrrrz/DiscordChatExporter/issues/828
@@ -90,6 +98,8 @@ public class DiscordClient(
                         "Authorization",
                         tokenKind == TokenKind.Bot ? $"Bot {token}" : token
                     );
+
+                    configureRequest?.Invoke(request);
 
                     var response = await _httpClient.SendAsync(
                         request,
@@ -470,6 +480,128 @@ public class DiscordClient(
                 position++;
             }
         }
+    }
+
+    // DM channels (1:1 and group) in the account's open DM list that have the given user as a
+    // recipient. 1:1 DMs come first, then group DMs by most recent activity. A DM the account has
+    // closed in Discord is not in this list; see OpenDirectMessageChannelAsync.
+    public async ValueTask<IReadOnlyList<Channel>> GetDirectMessageChannelsWithUserAsync(
+        Snowflake userId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var response = await GetJsonResponseAsync("users/@me/channels", cancellationToken);
+
+        return response
+            .EnumerateArray()
+            .Where(j => GetRecipientIds(j).Contains(userId))
+            .Select(j => Channel.Parse(j))
+            .OrderBy(c => c.Kind == ChannelKind.DirectTextChat ? 0 : 1)
+            .ThenByDescending(c => c.LastMessageId)
+            .ToArray();
+    }
+
+    private static IEnumerable<Snowflake> GetRecipientIds(JsonElement channelJson)
+    {
+        // REST responses carry full user objects in "recipients"; some payloads use "recipient_ids".
+        var fromUsers =
+            channelJson
+                .GetPropertyOrNull("recipients")
+                ?.EnumerateArrayOrNull()
+                ?.Select(u => u.GetPropertyOrNull("id")?.GetNonWhiteSpaceStringOrNull())
+            ?? [];
+
+        var fromIds =
+            channelJson
+                .GetPropertyOrNull("recipient_ids")
+                ?.EnumerateArrayOrNull()
+                ?.Select(id => id.GetNonWhiteSpaceStringOrNull())
+            ?? [];
+
+        foreach (var raw in fromUsers.Concat(fromIds))
+        {
+            if (ulong.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                yield return new Snowflake(value);
+        }
+    }
+
+    // Opens the 1:1 DM channel with the given user, as the Discord client's "Message" button does.
+    // If the two accounts have talked before, Discord returns the existing channel (history intact)
+    // and puts it back in the account's DM list. This is a write to the account, so callers should
+    // confirm with the user first. Failures other than an invalid token are non-fatal.
+    public async ValueTask<Channel> OpenDirectMessageChannelAsync(
+        Snowflake userId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var tokenKind = await ResolveTokenKindAsync(cancellationToken);
+
+        // User accounts send a recipients array (what the official client and discord.py-self send);
+        // bots use recipient_id (documented API). The ID is a number, so no escaping is needed.
+        var body =
+            tokenKind == TokenKind.Bot
+                ? $$"""{"recipient_id":"{{userId}}"}"""
+                : $$"""{"recipients":["{{userId}}"]}""";
+
+        using var response = await SendRequestAsync(
+            HttpMethod.Post,
+            "users/@me/channels",
+            tokenKind,
+            request =>
+            {
+                request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+
+                // The official client sends base64("{}") for DMs opened from a profile.
+                if (tokenKind == TokenKind.User)
+                    request.Headers.TryAddWithoutValidation("X-Context-Properties", "e30=");
+            },
+            cancellationToken
+        );
+
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new DiscordChatExporterException("Authentication token is invalid.", true);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var reason = await ReadDiscordErrorReasonAsync(response, cancellationToken);
+            throw new DiscordChatExporterException(
+                $"Discord would not open a DM with user {userId}: {reason}."
+            );
+        }
+
+        var json = await response.Content.ReadAsJsonAsync(cancellationToken);
+        return Channel.Parse(json);
+    }
+
+    private static async ValueTask<string> ReadDiscordErrorReasonAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            var content = await response.Content.ReadAsStringAsync(cancellationToken);
+            using var document = JsonDocument.Parse(content);
+            var root = document.RootElement;
+
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("captcha_key", out _))
+                    return "Discord wants a captcha. Open the DM once in the Discord app, then search again";
+
+                if (
+                    root.TryGetProperty("message", out var message)
+                    && message.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(message.GetString())
+                )
+                {
+                    return message.GetString()!.TrimEnd('.');
+                }
+            }
+        }
+        catch (JsonException) { }
+
+        return response.StatusCode.ToString().SeparateWords(' ').ToLowerInvariant();
     }
 
     public async IAsyncEnumerable<Channel> GetGuildThreadsAsync(

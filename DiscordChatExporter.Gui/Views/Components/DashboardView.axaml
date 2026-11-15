@@ -220,22 +220,79 @@
         <!--  Channels  -->
         <Border Grid.Column="1">
           <DockPanel>
-            <!--  Select all / Deselect all toggle  -->
             <Border
               DockPanel.Dock="Top"
               BorderBrush="{DynamicResource MaterialDividerBrush}"
               BorderThickness="0,0,0,1"
             >
-              <Button
-                Margin="8,4"
-                Padding="8,4"
-                HorizontalAlignment="Left"
-                Command="{Binding SelectAllChannelsCommand}"
-                Content="{Binding SelectAllChannelsButtonText}"
-                FontSize="13"
-                Theme="{DynamicResource MaterialFlatButton}"
-                ToolTip.Tip="{Binding LocalizationManager.SelectAllChannelsButton}"
-              />
+              <Grid ColumnDefinitions="Auto,*">
+                <!--  Select all / Deselect all toggle  -->
+                <Button
+                  Grid.Column="0"
+                  Margin="8,4"
+                  Padding="8,4"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Center"
+                  Command="{Binding SelectAllChannelsCommand}"
+                  Content="{Binding SelectAllChannelsButtonText}"
+                  FontSize="13"
+                  Theme="{DynamicResource MaterialFlatButton}"
+                  ToolTip.Tip="{Binding LocalizationManager.SelectAllChannelsButton}"
+                />
+
+                <!--  Find DM by user ID (Direct Messages only); same Card + SoloTextBox as the Library search  -->
+                <materialStyles:Card
+                  Grid.Column="1"
+                  Width="320"
+                  Margin="8,4,12,4"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Center"
+                  IsVisible="{Binding IsDirectMessagesGuildSelected}"
+                >
+                  <TextBox
+                    x:Name="DirectMessageUserIdTextBox"
+                    FontSize="13"
+                    PlaceholderText="{Binding LocalizationManager.DirectMessageUserIdPlaceholder}"
+                    Text="{Binding DirectMessageUserIdQuery}"
+                    Theme="{DynamicResource SoloTextBox}"
+                    ToolTip.Tip="{Binding LocalizationManager.DirectMessageUserIdTooltip}"
+                  >
+                    <TextBox.InnerLeftContent>
+                      <materialIcons:MaterialIcon
+                        Width="18"
+                        Height="18"
+                        Margin="4,0,6,0"
+                        Foreground="{DynamicResource PrimaryHueMidBrush}"
+                        Kind="AccountSearch"
+                      />
+                    </TextBox.InnerLeftContent>
+                    <TextBox.InnerRightContent>
+                      <StackPanel Orientation="Horizontal">
+                        <Button
+                          x:Name="ClearDirectMessageSearchButton"
+                          Padding="2"
+                          Command="{Binding ClearDirectMessageSearchCommand}"
+                          IsVisible="{Binding IsDirectMessageSearchActive}"
+                          Theme="{DynamicResource MaterialFlatButton}"
+                          ToolTip.Tip="{Binding LocalizationManager.DirectMessageSearchClearTooltip}"
+                        >
+                          <materialIcons:MaterialIcon Width="18" Height="18" Kind="Close" />
+                        </Button>
+                        <Button
+                          x:Name="FindDirectMessagesButton"
+                          Margin="2,0,0,0"
+                          Padding="2"
+                          Command="{Binding FindDirectMessagesByUserIdCommand}"
+                          Theme="{DynamicResource MaterialFlatButton}"
+                          ToolTip.Tip="{Binding LocalizationManager.DirectMessageUserIdTooltip}"
+                        >
+                          <materialIcons:MaterialIcon Width="18" Height="18" Kind="ArrowRight" />
+                        </Button>
+                      </StackPanel>
+                    </TextBox.InnerRightContent>
+                  </TextBox>
+                </materialStyles:Card>
+              </Grid>
             </Border>
             <TreeView
               x:Name="AvailableChannelsTreeView"

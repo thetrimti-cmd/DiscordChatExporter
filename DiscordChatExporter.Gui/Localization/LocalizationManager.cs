@@ -90,6 +90,16 @@ public partial class LocalizationManager
     public string PullGuildsTooltip => Get();
     public string SelectAllChannelsButton => Get();
     public string DeselectAllChannelsButton => Get();
+    public string DirectMessageUserIdPlaceholder => Get();
+    public string DirectMessageUserIdTooltip => Get();
+    public string DirectMessageSearchClearTooltip => Get();
+    public string DirectMessageUserIdInvalidMessage => Get();
+    public string DirectMessageUserNotFoundMessage => Get();
+    public string DirectMessageSearchFoundMessage => Get();
+    public string DirectMessageSearchNoneMessage => Get();
+    public string DirectMessageOpenPromptTitle => Get();
+    public string DirectMessageOpenPromptMessage => Get();
+    public string DirectMessageOpenButton => Get();
     public string ContinueExportTooltip => Get();
     public string ContinueExportUpToDateMessage => Get();
     public string ContinueExportSuccessMessage => Get();
@@ -216,6 +226,7 @@ public partial class LocalizationManager
     public string UpdateFailedMessage => Get();
     public string ErrorPullingGuildsTitle => Get();
     public string ErrorPullingChannelsTitle => Get();
+    public string ErrorFindingDirectMessagesTitle => Get();
     public string ErrorExportingTitle => Get();
     public string SuccessfulExportMessage => Get();
     public string SuccessfulCopyUserMessagesMessage => Get();

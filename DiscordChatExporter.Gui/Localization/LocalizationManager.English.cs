@@ -30,6 +30,19 @@ public partial class LocalizationManager
             [nameof(PullGuildsTooltip)] = "Pull available servers and channels (Enter)",
             [nameof(SelectAllChannelsButton)] = "Select all",
             [nameof(DeselectAllChannelsButton)] = "Deselect all",
+            [nameof(DirectMessageUserIdPlaceholder)] = "Find DM by user ID",
+            [nameof(DirectMessageUserIdTooltip)] =
+                "Paste a user ID to find and select your DMs with that person (Enter)",
+            [nameof(DirectMessageSearchClearTooltip)] = "Show all DMs",
+            [nameof(DirectMessageUserIdInvalidMessage)] =
+                "That isn't a user ID. In Discord, turn on Developer Mode, then right-click the person and choose Copy User ID",
+            [nameof(DirectMessageUserNotFoundMessage)] = "No Discord user has the ID {0}",
+            [nameof(DirectMessageSearchFoundMessage)] = "Found {0} DM(s) with {1}",
+            [nameof(DirectMessageSearchNoneMessage)] = "No DMs with {0}",
+            [nameof(DirectMessageOpenPromptTitle)] = "Open DM?",
+            [nameof(DirectMessageOpenPromptMessage)] =
+                "Your DM list has no open conversation with {0}. Open it so it can be exported?\n\nThis does what Discord's Message button does: the DM reappears in your DM list, with its history if you've talked before. They aren't notified.",
+            [nameof(DirectMessageOpenButton)] = "OPEN DM",
             [nameof(ContinueExportTooltip)] =
                 "Continue selected channels from existing JSON, HTML, CSV, or SQLite exports",
             [nameof(ContinueExportUpToDateMessage)] = "That export is already up to date.",
@@ -214,6 +227,7 @@ public partial class LocalizationManager
             [nameof(UpdateFailedMessage)] = "Failed to perform application update",
             [nameof(ErrorPullingGuildsTitle)] = "Error pulling servers",
             [nameof(ErrorPullingChannelsTitle)] = "Error pulling channels",
+            [nameof(ErrorFindingDirectMessagesTitle)] = "Error finding DMs",
             [nameof(ErrorExportingTitle)] = "Error exporting channel(s)",
             [nameof(SuccessfulExportMessage)] = "Successfully exported {0} channel(s)",
             [nameof(SuccessfulCopyUserMessagesMessage)] = "Copied messages from {0}",

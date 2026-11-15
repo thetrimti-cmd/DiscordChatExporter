@@ -120,6 +120,8 @@ public partial class DashboardViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SelectAllChannelsCommand))]
     [NotifyCanExecuteChangedFor(nameof(NavigateToLibraryCommand))]
     [NotifyCanExecuteChangedFor(nameof(NavigateToConversionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FindDirectMessagesByUserIdCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearDirectMessageSearchCommand))]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
@@ -204,7 +206,22 @@ public partial class DashboardViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(PullChannelsCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
     [NotifyCanExecuteChangedFor(nameof(ContinueExportCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FindDirectMessagesByUserIdCommand))]
+    [NotifyPropertyChangedFor(nameof(IsDirectMessagesGuildSelected))]
     public partial Guild? SelectedGuild { get; set; }
+
+    public bool IsDirectMessagesGuildSelected => SelectedGuild?.IsDirect == true;
+
+    // Text in the "find DM by user ID" box shown while Direct Messages is selected.
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(FindDirectMessagesByUserIdCommand))]
+    public partial string? DirectMessageUserIdQuery { get; set; }
+
+    // The full DM list while a user-ID search narrows AvailableChannels to its matches; null when
+    // no search is active.
+    private IReadOnlyList<ChannelConnection>? _unfilteredChannels;
+
+    public bool IsDirectMessageSearchActive => _unfilteredChannels is not null;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AllChannelsSelected))]
@@ -316,6 +333,7 @@ public partial class DashboardViewModel : ViewModelBase
 
             AvailableGuilds = null;
             SelectedGuild = null;
+            ResetDirectMessageSearch();
             AvailableChannels = null;
             SelectedChannels.Clear();
             ClearFailedExportState();
@@ -364,6 +382,7 @@ public partial class DashboardViewModel : ViewModelBase
             if (_discord is null || SelectedGuild is null)
                 return;
 
+            ResetDirectMessageSearch();
             AvailableChannels = null;
             SelectedChannels.Clear();
             ClearFailedExportState();
@@ -456,6 +475,227 @@ public partial class DashboardViewModel : ViewModelBase
             foreach (var connection in _exportableChannels)
                 SelectedChannels.Add(connection);
         }
+    }
+
+    // Accepts a bare user ID (Discord's "Copy User ID") or a pasted mention such as <@123> / <@!123>.
+    // Digits only: Snowflake.TryParse would also accept a date, which is never what the user meant.
+    internal static Snowflake? TryParseUserId(string? input)
+    {
+        var text = input?.Trim();
+        if (string.IsNullOrEmpty(text))
+            return null;
+
+        if (text.StartsWith("<@", StringComparison.Ordinal) && text.EndsWith('>'))
+            text = text[2..^1].TrimStart('!');
+
+        return
+            ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+            && value > 0
+            ? new Snowflake(value)
+            : null;
+    }
+
+    private bool CanFindDirectMessagesByUserId() =>
+        !IsBusy
+        && _discord is not null
+        && IsDirectMessagesGuildSelected
+        && !string.IsNullOrWhiteSpace(DirectMessageUserIdQuery);
+
+    [RelayCommand(CanExecute = nameof(CanFindDirectMessagesByUserId))]
+    private async Task FindDirectMessagesByUserIdAsync()
+    {
+        if (_discord is null || !IsDirectMessagesGuildSelected)
+            return;
+
+        var userId = TryParseUserId(DirectMessageUserIdQuery);
+        if (userId is null)
+        {
+            _snackbarManager.Notify(LocalizationManager.DirectMessageUserIdInvalidMessage);
+            return;
+        }
+
+        IsBusy = true;
+        var progress = _progressMuxer.CreateInput();
+
+        try
+        {
+            var channels = (
+                await _discord.GetDirectMessageChannelsWithUserAsync(userId.Value)
+            ).ToList();
+
+            // A pasted DM channel ID (for example, from an export's file name) finds that channel.
+            if (
+                channels.Count == 0
+                && FlattenExportableChannels(_unfilteredChannels ?? AvailableChannels ?? [])
+                    .FirstOrDefault(c => c.Channel.Id == userId.Value)
+                    is { } channelById
+            )
+            {
+                ApplyDirectMessageSearchResults([channelById.Channel]);
+                _snackbarManager.Notify(
+                    string.Format(
+                        LocalizationManager.DirectMessageSearchFoundMessage,
+                        1,
+                        channelById.Channel.Name
+                    )
+                );
+                return;
+            }
+
+            var userLabel = channels
+                .FirstOrDefault(c => c.Kind == ChannelKind.DirectTextChat)
+                ?.Name;
+
+            // No open 1:1 DM. Discord only lists DMs the account hasn't closed, so offer to open
+            // it, but only for an ID that resolves to a real user, and only after the user agrees:
+            // opening puts the conversation back in their Discord DM list.
+            if (userLabel is null)
+            {
+                var user = await _discord.TryGetUserAsync(userId.Value);
+                if (user is null)
+                {
+                    if (channels.Count == 0)
+                    {
+                        _snackbarManager.Notify(
+                            string.Format(
+                                LocalizationManager.DirectMessageUserNotFoundMessage,
+                                userId.Value
+                            )
+                        );
+                        return;
+                    }
+                }
+                else
+                {
+                    userLabel =
+                        user.DisplayName == user.Name
+                            ? $"@{user.Name}"
+                            : $"{user.DisplayName} (@{user.Name})";
+
+                    var prompt = _viewModelManager.GetMessageBoxViewModel(
+                        LocalizationManager.DirectMessageOpenPromptTitle,
+                        string.Format(
+                            LocalizationManager.DirectMessageOpenPromptMessage,
+                            userLabel
+                        ),
+                        LocalizationManager.DirectMessageOpenButton,
+                        LocalizationManager.CancelButton
+                    );
+
+                    if (await _dialogManager.ShowDialogAsync(prompt) == true)
+                    {
+                        var opened = await _discord.OpenDirectMessageChannelAsync(userId.Value);
+                        channels.Insert(0, opened);
+                    }
+                }
+            }
+
+            userLabel ??= userId.Value.ToString();
+
+            if (channels.Count == 0)
+            {
+                _snackbarManager.Notify(
+                    string.Format(LocalizationManager.DirectMessageSearchNoneMessage, userLabel)
+                );
+                return;
+            }
+
+            ApplyDirectMessageSearchResults(channels);
+            _snackbarManager.Notify(
+                string.Format(
+                    LocalizationManager.DirectMessageSearchFoundMessage,
+                    channels.Count,
+                    userLabel
+                )
+            );
+        }
+        catch (DiscordChatExporterException ex) when (!ex.IsFatal)
+        {
+            _snackbarManager.Notify(ex.Message.TrimEnd('.'));
+        }
+        catch (Exception ex)
+        {
+            var dialog = _viewModelManager.GetMessageBoxViewModel(
+                LocalizationManager.ErrorFindingDirectMessagesTitle,
+                ex.ToString()
+            );
+
+            await _dialogManager.ShowDialogAsync(dialog);
+        }
+        finally
+        {
+            progress.ReportCompletion();
+            IsBusy = false;
+        }
+    }
+
+    // Narrows the channel list to the given DM channels and selects them for export. Channels not
+    // already in the list (a DM that was just opened) are added to the full list, so they remain
+    // after the search is cleared.
+    internal void ApplyDirectMessageSearchResults(IReadOnlyList<Channel> channels)
+    {
+        var allChannels = _unfilteredChannels ?? AvailableChannels ?? [];
+        var existingById = FlattenExportableChannels(allChannels)
+            .GroupBy(c => c.Channel.Id)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var added = new List<ChannelConnection>();
+        var matches = new List<ChannelConnection>();
+        foreach (var channel in channels.DistinctBy(c => c.Id))
+        {
+            if (!existingById.TryGetValue(channel.Id, out var connection))
+            {
+                connection = new ChannelConnection(channel, []);
+                added.Add(connection);
+            }
+
+            matches.Add(connection);
+        }
+
+        _unfilteredChannels = added.Count > 0 ? [.. added, .. allChannels] : allChannels;
+        OnPropertyChanged(nameof(IsDirectMessageSearchActive));
+        ClearDirectMessageSearchCommand.NotifyCanExecuteChanged();
+
+        AvailableChannels = matches;
+
+        // Select the 1:1 DM(s). If the user only shares group DMs with them, select those instead.
+        IReadOnlyList<ChannelConnection> toSelect = matches
+            .Where(c => c.Channel.Kind == ChannelKind.DirectTextChat)
+            .ToArray();
+        if (toSelect.Count == 0)
+            toSelect = matches;
+
+        SelectedChannels.Clear();
+        foreach (var match in toSelect)
+            SelectedChannels.Add(match);
+    }
+
+    private bool CanClearDirectMessageSearch() => !IsBusy && _unfilteredChannels is not null;
+
+    // Restores the full DM list. Whatever is selected stays selected, so a found DM can be exported
+    // together with others picked from the full list.
+    [RelayCommand(CanExecute = nameof(CanClearDirectMessageSearch))]
+    private void ClearDirectMessageSearch()
+    {
+        if (_unfilteredChannels is null)
+            return;
+
+        var allChannels = _unfilteredChannels;
+        var selected = SelectedChannels.ToArray();
+        ResetDirectMessageSearch();
+
+        AvailableChannels = allChannels;
+        SelectedChannels.Clear();
+        foreach (var connection in selected)
+            SelectedChannels.Add(connection);
+    }
+
+    private void ResetDirectMessageSearch()
+    {
+        _unfilteredChannels = null;
+        DirectMessageUserIdQuery = null;
+        OnPropertyChanged(nameof(IsDirectMessageSearchActive));
+        ClearDirectMessageSearchCommand.NotifyCanExecuteChanged();
     }
 
     private Channel[] GetSelectedExportableChannels() =>

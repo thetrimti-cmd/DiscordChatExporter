@@ -12,10 +12,30 @@ namespace DiscordChatExporter.Gui.Views.Components;
 
 public partial class DashboardView : UserControl<DashboardViewModel>
 {
-    public DashboardView() => InitializeComponent();
+    public DashboardView()
+    {
+        InitializeComponent();
+
+        // Handle Enter in the tunnel pass so the key press is marked handled before it bubbles to
+        // the window, where the token box's IsDefault button would otherwise re-pull every server.
+        DirectMessageUserIdTextBox.AddHandler(
+            KeyDownEvent,
+            DirectMessageUserIdTextBox_OnKeyDown,
+            RoutingStrategies.Tunnel
+        );
+    }
 
     private void UserControl_OnLoaded(object? sender, RoutedEventArgs args) =>
         TokenValueTextBox.Focus();
+
+    private void DirectMessageUserIdTextBox_OnKeyDown(object? sender, KeyEventArgs args)
+    {
+        if (args.Key != Key.Enter)
+            return;
+
+        args.Handled = true;
+        DataContext.FindDirectMessagesByUserIdCommand.ExecuteIfCan(null);
+    }
 
     private void AvailableGuildsListBox_OnSelectionChanged(
         object? sender,
