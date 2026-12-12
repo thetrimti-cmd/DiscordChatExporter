@@ -13,7 +13,9 @@ public static class Program
 
     public static Version Version { get; } = Assembly.GetName().Version ?? new Version(0, 0, 0);
 
-    public static string VersionString { get; } = Version.ToString(3);
+    public static string VersionString { get; } =
+        Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
+        ?? Version.ToString(3);
 
     public static bool IsDevelopmentBuild { get; } = Version.Major is <= 0 or >= 999;
 

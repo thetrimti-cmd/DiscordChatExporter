@@ -101,11 +101,11 @@
           <!--  Thread inclusion mode  -->
           <DockPanel
             LastChildFill="False"
-            ToolTip.Tip="{Binding LocalizationManager.ShowThreadsTooltip}"
+            ToolTip.Tip="Posts load only on demand. All includes archived posts. None and Active limit discovery to active posts."
           >
             <TextBlock
               DockPanel.Dock="Left"
-              Text="{Binding LocalizationManager.ShowThreadsLabel}"
+              Text="Post discovery"
             />
             <ComboBox
               Width="150"

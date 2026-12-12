@@ -1,4 +1,7 @@
 import json
+import csv
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 import tempfile
 import unittest
@@ -28,14 +31,14 @@ class ForumArchiveTests(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual(index[0]["messages"], 3)
             self.assertTrue(index[0]["starterPresent"])
-            md = (out / "posts/1-100.md").read_text()
+            md = (out / "posts/1-100.md").read_text(encoding="utf-8")
             self.assertIn("## Original post", md)
             self.assertIn("**Guide**", md)
             self.assertIn("edited reply", md)
             self.assertNotIn("old reply", md)
             self.assertIn("../assets/", md)
             self.assertEqual(len(list((out / "assets").iterdir())), 1)
-            records = [json.loads(line) for line in (out / "messages.jsonl").read_text().splitlines()]
+            records = [json.loads(line) for line in (out / "messages.jsonl").read_text(encoding="utf-8").splitlines()]
             self.assertEqual([r["message"]["id"] for r in records], ["100", "101", "102"])
             self.assertTrue(records[0]["isOriginalPost"])
 
@@ -51,9 +54,34 @@ class ForumArchiveTests(unittest.TestCase):
             }))
             entries, errors = archive(root, out, True)
             self.assertFalse(entries[0]["starterPresent"])
-            self.assertIn("not confirmed", (out / "posts/1-100.md").read_text())
+            self.assertIn("not confirmed", (out / "posts/1-100.md").read_text(encoding="utf-8"))
             self.assertFalse((out / "assets").exists())
             self.assertFalse(errors)
+
+    def test_repeatable_outputs_keep_tags_replies_and_safe_html_and_csv(self):
+        with tempfile.TemporaryDirectory() as base:
+            root, out = Path(base) / "input", Path(base) / "output"
+            root.mkdir()
+            post = {"guild": {"id": "2"}, "channel": {
+                "type": 11, "name": "<script>Bad()</script>", "id": "91", "ownerId": "7",
+                "tags": [{"id": "9", "name": "Mage"}], "category": "Guides", "categoryId": "3"},
+                "messages": [{"id": "91", "content": "=2+2", "author": {"name": "Alice"},
+                              "reactions": [{"emoji": {"name": "Like"}, "count": 9}]},
+                             {"id": "92", "content": "Reply", "reference": {"messageId": "91"}}]}
+            (root / "post.json").write_text(json.dumps(post))
+            for _ in range(2):
+                archive(root, out)
+            with closing(sqlite3.connect(out / "archive.sqlite")) as db:
+                self.assertEqual(db.execute("select count(*) from messages").fetchone()[0], 2)
+                self.assertEqual(db.execute("select reply_to from messages where message_id='92'").fetchone()[0], "91")
+            lines = (out / "messages.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(json.loads(lines[1])["url"], "https://discord.com/channels/2/91/92")
+            self.assertEqual(json.loads(lines[1])["tags"][0]["name"], "Mage")
+            with (out / "messages.csv").open(encoding="utf-8-sig") as f:
+                self.assertEqual(next(csv.DictReader(f))["content"], "'=2+2")
+            self.assertNotIn("<script>", (out / "posts/2-91.html").read_text(encoding="utf-8"))
+            self.assertIn("Like × 9", (out / "posts/2-91.md").read_text(encoding="utf-8"))
 
     def test_non_thread_opt_in(self):
         with tempfile.TemporaryDirectory() as base:

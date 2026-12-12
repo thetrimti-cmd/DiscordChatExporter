@@ -18,5 +18,40 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: dotnet test DiscordChatExporter.Cli.Tests -p:CSharpier_Bypass=true -c Release --filter "FullyQualifiedName~ForumArchiveSpecs|FullyQualifiedName~Conversion|FullyQualifiedName~Continuation|FullyQualifiedName~Manifest|FullyQualifiedName~EtaEstimatorSpecs|FullyQualifiedName~ExportProgressSpecs|FullyQualifiedName~ExportFormatSpecs|FullyQualifiedName~ExportSummarizerSpecs|FullyQualifiedName~ExportCatalogBuilderSpecs|FullyQualifiedName~ExportContextAssetSpecs|FullyQualifiedName~DiscordDataParsingSpecs|FullyQualifiedName~DiscordClientMessageRangeSpecs|FullyQualifiedName~RateLimitSpecs|FullyQualifiedName~CountMessagesParsingSpecs|FullyQualifiedName~MessageCountEstimatorSpecs|FullyQualifiedName~MessageFilterFactorySpecs|FullyQualifiedName~RecentExportDirsSpecs|FullyQualifiedName~SqliteMessageWriterSpecs|FullyQualifiedName~SqliteExportReaderSpecs|FullyQualifiedName~DiscordClientDirectMessageSpecs"
       - run: dotnet test DiscordChatExporter.Gui.Tests -p:CSharpier_Bypass=true -c Release
-      - run: dotnet list DiscordChatExporter.Gui package --outdated --highest-patch
+      - name: Check compatible dependency patches
+        run: |
+          dotnet list DiscordChatExporter.Gui package --outdated --highest-patch
+          dotnet list DiscordChatExporter.Core package --outdated --highest-patch
       - run: dotnet publish DiscordChatExporter.Gui -p:CSharpier_Bypass=true -p:Version=3.0.0-forum.2 -r win-x64 --self-contained true -c Release -o package
+      - name: Build the standalone offline converter
+        run: |
+          py -3.13 -m pip install pyinstaller==6.16.0
+          py -3.13 -m PyInstaller --onefile --name ForumArchive --distpath package tools/forum_archive.py
+          if ($LASTEXITCODE) { throw "Converter build failed" }
+          Copy-Item License.txt,NOTICE,tools/forum_archive.py,Readme.md package
+          Get-ChildItem package -Recurse -Filter '*.pdb' -File | Remove-Item
+      - name: Smoke test the published Windows binaries
+        run: |
+          if (!(Test-Path package/coreclr.dll)) { throw "Missing runtime" }
+          $env:DISCORDCHATEXPORTER_ALLOW_AUTO_UPDATE = "false"
+          $env:DISCORDCHATEXPORTER_SETTINGS_PATH = "$env:RUNNER_TEMP/smoke.dat"
+          $app = Start-Process -FilePath .\package\DiscordChatExporter.exe -WindowStyle Hidden -PassThru
+          try {
+            $limit = (Get-Date).AddSeconds(35)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "GUI exited during startup" }
+            } until (($app.MainWindowTitle -like "DiscordChatExporter*") -or (Get-Date) -gt $limit)
+            Write-Host "Window title = $($app.MainWindowTitle)"
+            if ($app.MainWindowTitle -notlike "DiscordChatExporter*") { throw "Missing main window" }
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }
+          New-Item -ItemType Directory -Path fixture | Out-Null
+          '{"guild":{"id":"10"},"channel":{"id":"20","type":11},"messages":[{"id":"20","content":"guide"},{"id":"21","content":"reply"}]}' | Set-Content fixture/test.json
+          .\package\ForumArchive.exe fixture converted
+          if ($LASTEXITCODE -or (Get-Content converted/messages.jsonl).Count -ne 2) { throw "Converter failed" }
+          foreach ($file in "archive.sqlite","messages.csv","index.json","posts/10-20.md","index.html") {
+            if (!(Test-Path "converted/$file")) { throw "Missing $file" }
+          }

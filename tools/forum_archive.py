@@ -5,6 +5,12 @@ No credentials, network requests, or external Python dependencies. Source export
 """
 import argparse
 from collections import defaultdict
+from datetime import datetime, timezone
+from contextlib import closing
+import csv
+import html
+import sqlite3
+import tempfile
 import hashlib
 import json
 import os
@@ -108,10 +114,54 @@ def message_lines(message, source, root, doc, output, copy_media, guild, channel
                      sticker.get("name") or "Sticker", source, root, doc, output, copy_media)
         if value:
             lines.append("- Sticker: " + value)
+    for reaction in message.get("reactions") or []:
+        emoji = reaction.get("emoji") or {}
+        lines.append(f"- Reaction {one_line(emoji.get('name') or emoji.get('id'))} × {reaction.get('count', 0)}")
     return lines + [""]
 
 
+def snapshot_time(value):
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
+def cell(value):
+    # Prevent spreadsheet formula execution when a CSV is opened directly.
+    value = str(value or "")
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+
+
 def archive(input_dir, output_dir, copy_media=False, include_channels=False):
+    root, output = Path(input_dir).resolve(), Path(output_dir).resolve()
+    if not root.is_dir() or root == output or root.is_relative_to(output):
+        raise ValueError("Choose separate input and output folders.")
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as folder:
+        stage = Path(folder)
+        with closing(sqlite3.connect(stage / "archive.sqlite")) as db, \
+                (stage / "messages.jsonl").open("w", encoding="utf-8") as rows, \
+                (stage / "messages.csv").open("w", newline="", encoding="utf-8-sig") as sheet:
+            db.executescript("""
+                CREATE TABLE posts(guild_id TEXT, channel_id TEXT, title TEXT, metadata TEXT,
+                    PRIMARY KEY(guild_id,channel_id));
+                CREATE TABLE messages(guild_id TEXT, channel_id TEXT, message_id TEXT,
+                    author TEXT, timestamp TEXT, content TEXT, reply_to TEXT, url TEXT, record TEXT,
+                    PRIMARY KEY(guild_id,channel_id,message_id));
+            """)
+            table = csv.writer(sheet)
+            table.writerow(["guildId", "channelId", "messageId", "title", "author", "timestamp",
+                            "content", "replyTo", "url", "tags", "reactions"])
+            result = convert(root, output, copy_media, include_channels, db, rows, table)
+            db.commit()
+        for name in ("archive.sqlite", "messages.jsonl", "messages.csv"):
+            os.replace(stage / name, output / name)
+        return result
+
+
+def convert(input_dir, output_dir, copy_media, include_channels, db, rows, table):
     root, output = Path(input_dir).resolve(), Path(output_dir).resolve()
     if not root.is_dir() or root == output or root.is_relative_to(output):
         raise ValueError("Input must be a directory and output must be separate from its parents.")
@@ -137,17 +187,19 @@ def archive(input_dir, output_dir, copy_media=False, include_channels=False):
         if channel.get("type") not in THREAD_TYPES and not include_channels:
             continue
         # Later snapshots overwrite earlier copies of the same message; keep unique older messages.
-        groups[(gid, cid)].append((one_line(data.get("exportedAt")), source, guild, channel, messages))
+        # Retain paths, not the entire message history of every forum.
+        groups[(gid, cid)].append((snapshot_time(data.get("exportedAt")), source, guild, channel))
 
     if not groups:
         raise ValueError("No matching DiscordChatExporter JSON exports found. Try --include-channels.")
     index = []
-    jsonl = []
+    pages = []
     for (gid, cid), records in sorted(groups.items()):
         records.sort(key=lambda r: (r[0], r[1].stat().st_mtime_ns, str(r[1])))
-        _, _, guild, channel, _ = records[-1]
+        _, _, guild, channel = records[-1]
         messages_by_id = {}
-        for _, source, _, _, messages in records:
+        for _, source, _, _ in records:
+            messages = json.loads(source.read_text(encoding="utf-8-sig"))["messages"]
             for message in messages:
                 if isinstance(message, dict) and (mid := snowflake(message.get("id"))):
                     messages_by_id[mid] = (message, source)
@@ -155,13 +207,16 @@ def archive(input_dir, output_dir, copy_media=False, include_channels=False):
         doc = output / "posts" / f"{gid}-{cid}.md"
         title = one_line(channel.get("name")) or cid
         parent = one_line(channel.get("category"))
+        tags = channel.get("tags") or []
+        tag_names = ", ".join(one_line(t.get("name") if isinstance(t, dict) else t) for t in tags)
+        url = f"https://discord.com/channels/{gid}/{cid}"
         starter = snowflake(channel.get("starterMessageId"))
         # Classic forum exports predate starter metadata; a matching ID is definitive.
         if starter is None and channel.get("type") in THREAD_TYPES and cid in messages_by_id:
             starter = cid
         starter_found = starter is not None and starter in messages_by_id
         lines = [f"# {title}", "", f"Server: {one_line(guild.get('name'))}", f"Parent: {parent}",
-                 f"Discord: https://discord.com/channels/{gid}/{cid}",
+                 f"Discord: {url}", f"Tags: {tag_names}", f"Archived: {channel.get('isArchived', 'unknown')}",
                  f"Messages: {len(ordered)}", f"Original post present: {'yes' if starter_found else 'not confirmed'}", ""]
         if starter_found:
             lines += ["## Original post", ""]
@@ -172,18 +227,43 @@ def archive(input_dir, output_dir, copy_media=False, include_channels=False):
             mid = str(message["id"])
             if not starter_found or mid != starter:
                 lines += message_lines(message, source, root, doc, output, copy_media, gid, cid)
-            jsonl.append(json.dumps({"guildId": gid, "channelId": cid, "channelName": title,
-                                     "source": source.relative_to(root).as_posix(),
-                                     "isOriginalPost": bool(starter_found and mid == starter),
-                                     "message": message}, ensure_ascii=False))
+            author = message.get("author") or {}
+            name = one_line(author.get("nickname") or author.get("name"))
+            content = message.get("contentRaw") if message.get("contentRaw") is not None else message.get("content")
+            reply = (message.get("reference") or {}).get("messageId")
+            permalink = f"{url}/{mid}"
+            record = json.dumps({
+                "guildId": gid, "guildName": guild.get("name"), "channelId": cid,
+                "channelName": title, "parentId": channel.get("categoryId"), "parent": parent,
+                "archived": channel.get("isArchived"), "tags": tags, "ownerId": channel.get("ownerId"),
+                "starterMessageId": starter, "starterPresent": starter_found,
+                "source": source.relative_to(root).as_posix(), "url": permalink,
+                "isOriginalPost": bool(starter_found and mid == starter), "message": message
+            }, ensure_ascii=False)
+            rows.write(record + "\n")
+            db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
+                       (gid, cid, mid, name, message.get("timestamp"), content, reply, permalink, record))
+            table.writerow(map(cell, [gid, cid, mid, title, name, message.get("timestamp"), content,
+                                     reply, permalink, tag_names, json.dumps(message.get("reactions") or [], ensure_ascii=False)]))
         atomic_write(doc, "\n".join(lines))
-        index.append({"guildId": gid, "channelId": cid, "guild": guild.get("name"), "parent": parent,
+        page = doc.with_suffix(".html")
+        atomic_write(page, '<!doctype html><meta charset="utf-8"><title>' + html.escape(title)
+                     + '</title><style>body{font:16px system-ui;max-width:78ch;margin:3rem auto;padding:1rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}</style>'
+                     + '<a href="../index.html">All posts</a> · <a href="' + url + '">Discord</a><pre>'
+                     + html.escape("\n".join(lines)) + '</pre>')
+        pages.append(f'<li><a href="posts/{gid}-{cid}.html">{html.escape(title)}</a> · {html.escape(parent)} ({len(ordered)})</li>')
+        index.append({"tags": tags, "url": url, "parentId": channel.get("categoryId"),
+                      "ownerId": channel.get("ownerId"), "starterMessageId": starter, "guildId": gid, "channelId": cid, "guild": guild.get("name"), "parent": parent,
                       "title": title, "type": channel.get("type"), "archived": channel.get("isArchived"),
                       "messages": len(ordered), "starterPresent": starter_found,
                       "path": doc.relative_to(output).as_posix()})
 
+        db.execute("INSERT INTO posts VALUES (?,?,?,?)", (gid, cid, title, json.dumps(index[-1], ensure_ascii=False)))
+
+    atomic_write(output / "index.html", '<!doctype html><meta charset="utf-8"><title>Forum archive</title>'
+                 + '<h1>Forum archive</h1><ul>' + "\n".join(pages) + '</ul>')
     atomic_write(output / "index.json", json.dumps(index, indent=2, ensure_ascii=False) + "\n")
-    atomic_write(output / "messages.jsonl", "\n".join(jsonl) + "\n")
+
     lines = ["# Discord archive", "", f"Posts/channels: {len(index)}", "",
              "Local export only. Keep the source exports for full media and metadata.", ""]
     for entry in sorted(index, key=lambda e: (str(e["guild"]), e["parent"], e["title"].casefold())):
@@ -193,6 +273,24 @@ def archive(input_dir, output_dir, copy_media=False, include_channels=False):
 
 
 def main():
+    if len(sys.argv) == 1 and getattr(sys, "frozen", False):
+        from tkinter import Tk, filedialog, messagebox
+        win = Tk()
+        win.withdraw()
+        folder = filedialog.askdirectory(title="Select folder of DiscordChatExporter JSON files")
+        if not folder:
+            return
+        dest = filedialog.askdirectory(title="Choose a dedicated output folder. Prior archive files will be replaced.")
+        if not dest:
+            return
+        copy = messagebox.askyesno("Local media", "Copy downloaded media into the archive?")
+        try:
+            entries, errors = archive(folder, dest, copy)
+            messagebox.showinfo("Archive complete", f"{len(entries)} posts. {len(errors)} invalid files skipped.\n{dest}")
+        except Exception as exc:
+            messagebox.showerror("Archive failed", str(exc))
+            sys.exit(1)
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", help="Directory containing DCE JSON exports")
     parser.add_argument("output", help="Output directory (separate from source)")

@@ -298,8 +298,11 @@ public partial class DashboardViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private async Task ShowSettingsAsync() =>
+    private async Task ShowSettingsAsync()
+    {
         await _dialogManager.ShowDialogAsync(_viewModelManager.GetSettingsViewModel());
+        OnPropertyChanged(nameof(IncludeArchived));
+    }
 
     // Raised when the user opens the Library from the Dashboard. MainViewModel handles the switch.
     public event EventHandler? LibraryRequested;
@@ -1043,12 +1046,15 @@ public partial class DashboardViewModel : ViewModelBase
         var seconds = Math.Max(0.01, _runTimer.Elapsed.TotalSeconds);
         var bytes = (_discord?.MediaBytes ?? 0) - _initialBytes;
         var eta = snapshot.CompletedChannelCount > 0 && remaining > 0
-            ? $" · ETA {TimeSpan.FromSeconds(seconds * remaining / snapshot.CompletedChannelCount):g}".Split('.')[0]
+            ? $" · ETA {TimeSpan.FromSeconds(Math.Ceiling(seconds * remaining / snapshot.CompletedChannelCount)):g}"
             : "";
         var speed = bytes > 0 ? $" · {bytes / seconds / 1024:N0} KiB/s media" : "";
-        ChannelProgressText = snapshot.ChannelCount > 1
-            ? $"{remaining:N0}/{snapshot.ChannelCount:N0} {(_postRun ? "posts" : "channels")} left{eta}{speed}"
-            : speed.Trim(' ', '·');
+        ChannelProgressText = _postRun
+            ? $"{remaining:N0}/{snapshot.ChannelCount:N0} posts left{eta}{speed}"
+            : snapshot.ChannelCount > 1
+                ? string.Format(LocalizationManager.ChannelProgressFormat,
+                    Math.Min(snapshot.CompletedChannelCount + 1, snapshot.ChannelCount), snapshot.ChannelCount) + speed
+                : speed.Length == 0 ? null : speed.Trim(' ', '·');
     }
 
     private async ValueTask CopyUserMessagesAsync(
