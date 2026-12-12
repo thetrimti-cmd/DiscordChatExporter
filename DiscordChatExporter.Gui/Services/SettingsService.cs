@@ -28,17 +28,17 @@ public partial class SettingsService : SettingsBase
     public partial Language Language { get; set; }
 
     [ObservableProperty]
-    public partial bool IsAutoUpdateEnabled { get; set; } = true;
+    public partial bool IsAutoUpdateEnabled { get; set; }
 
     [ObservableProperty]
-    public partial bool IsTokenPersisted { get; set; } = true;
+    public partial bool IsTokenPersisted { get; set; }
 
     [ObservableProperty]
     public partial RateLimitPreference RateLimitPreference { get; set; } =
         RateLimitPreference.RespectAll;
 
     [ObservableProperty]
-    public partial ThreadInclusionMode ThreadInclusionMode { get; set; }
+    public partial ThreadInclusionMode ThreadInclusionMode { get; set; } = ThreadInclusionMode.All;
 
     [ObservableProperty]
     public partial string? Locale { get; set; }
@@ -73,6 +73,9 @@ public partial class SettingsService : SettingsBase
 
     [ObservableProperty]
     public partial bool LastShouldReuseAssets { get; set; }
+
+    [ObservableProperty]
+    public partial bool LastShouldFetchReactionUsers { get; set; }
 
     [ObservableProperty]
     public partial string? LastAssetsDirPath { get; set; }

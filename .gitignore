@@ -10,3 +10,7 @@ obj/
 
 # Test results
 TestResults/
+
+# Python archive helper
+__pycache__/
+*.pyc

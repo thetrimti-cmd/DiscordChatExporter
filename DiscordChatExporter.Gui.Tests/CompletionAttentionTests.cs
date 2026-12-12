@@ -25,9 +25,8 @@ public class CompletionAttentionTests
         var act = () =>
             CompletionAttention.FlashIfUnfocusedCore(
                 () =>
-                    new CompletionAttention.Target(
-                        IsActive: false,
-                        GetHandle: () => throw new InvalidOperationException("handle failed")
+                    new CompletionAttention.Target(IsActive: false, GetHandle: () =>
+                        throw new InvalidOperationException("handle failed")
                     ),
                 _ => { }
             );
@@ -41,9 +40,8 @@ public class CompletionAttentionTests
         var act = () =>
             CompletionAttention.FlashIfUnfocusedCore(
                 () =>
-                    new CompletionAttention.Target(
-                        IsActive: false,
-                        GetHandle: () => new IntPtr(123)
+                    new CompletionAttention.Target(IsActive: false, GetHandle: () =>
+                        new IntPtr(123)
                     ),
                 _ => throw new InvalidOperationException("flash failed")
             );

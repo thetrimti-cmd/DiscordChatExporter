@@ -1,9 +1,10 @@
-# DiscordChatExporter (arandomhooman fork)
+# DiscordChatExporter — Forum Archive Edition
 
-[![Build](https://img.shields.io/github/actions/workflow/status/arandomhooman/DiscordChatExporter/main.yml?branch=prime)](https://github.com/arandomhooman/DiscordChatExporter/actions)
+[![Build](https://img.shields.io/github/actions/workflow/status/thetrimti-cmd/DiscordChatExporter/main.yml?branch=prime)](https://github.com/thetrimti-cmd/DiscordChatExporter/actions)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](License.txt)
 
-> This is a **fork** of [**Tyrrrz/DiscordChatExporter**](https://github.com/Tyrrrz/DiscordChatExporter)
+> This edition extends [arandomhooman/DiscordChatExporter](https://github.com/arandomhooman/DiscordChatExporter),
+> a **fork** of [**Tyrrrz/DiscordChatExporter**](https://github.com/Tyrrrz/DiscordChatExporter)
 > with extra features (see [Additions in this fork](#additions-in-this-fork)). All credit for the original
 > application goes to [Oleksii Holub (Tyrrrz)](https://github.com/Tyrrrz) and its contributors.
 > Licensed under MIT, the same as upstream.
@@ -37,9 +38,39 @@ On top of upstream **DiscordChatExporter**, this fork adds:
 - **Count-backed progress & ETA** — progress and time-remaining estimates based on actual message counts
   rather than timestamp guesses.
 
+## Forum Archive Edition
+
+Designed for guide, build, patch-note and discussion archives:
+
+- **Forum posts, not empty containers:** select a forum in the GUI to export its loaded posts. Thread discovery defaults to active and archived threads; CLI exports of a forum ID likewise discover both unless active-only discovery is selected. Media channels are treated like forums.
+- **Faster JSON:** reaction counts remain available, but downloading every individual reactor is disabled by default. Turn on **Individual reaction users (JSON)** in advanced settings or use `--reaction-users` if that detail is needed. No Discord rate limits are bypassed.
+- **Post metadata:** JSON retains the parent channel type, archived status, and known forum starter ID. The original post and all accessible replies are exported separately per thread.
+- **Offline knowledge archive:** `tools/forum_archive.py` turns all downloaded JSON partitions into a per-post Markdown library, index and JSONL for AI analysis. It never connects to Discord and optionally copies local media. Requires Python 3.9+.
+- **Security/maintenance:** token persistence and automatic updates default to opt-in for fresh settings; updater targets this edition. Patched SQLite and refreshed compatible dependencies on .NET 10.
+
+### Recommended workflow (Windows)
+
+1. Use an authorized bot with read access and message-content permission. Never share a Discord token or upload it with exports.
+2. In Settings, select **All** threads. Select the forum, then Export.
+3. Choose **JSON** with no date range or message filter, oldest first, and enable **Download assets** plus **Reuse assets**. Leave individual reaction users off. Respect all rate limits; start with parallelism 1–2.
+4. Keep the JSON and media folders as the master archive. Resume/continue when you need new replies; this app does not guarantee retrospective edits or deletions are synchronized.
+5. For an AI-friendly archive, run (PowerShell):
+
+```powershell
+py -3 tools/forum_archive.py "D:\DiscordExports" "D:\ForumLibrary" --copy-media
+```
+
+The output includes `index.md`, `index.json`, `messages.jsonl`, one Markdown file per thread, and optionally local media. A missing original post is flagged rather than silently represented as complete. Remote assets are linked, not fetched by this offline helper. Keep exports private and share only content you have permission to share.
+
+CLI example (using the DISCORD_TOKEN environment variable containing your authorized bot token):
+
+```powershell
+.\DiscordChatExporter.Cli.exe export -c FORUM_CHANNEL_ID -f Json -o "D:\DiscordExports\" --include-threads All --media --reuse-media --parallel 2
+```
+
 ## Download
 
-This fork publishes its own builds on its [**Releases**](https://github.com/arandomhooman/DiscordChatExporter/releases) page:
+This fork publishes its own builds on its [**Releases**](https://github.com/thetrimti-cmd/DiscordChatExporter/releases) page:
 
 - **GUI** (desktop app): look for `DiscordChatExporter.*.zip`
 - **CLI** (terminal app): look for `DiscordChatExporter.Cli.*.zip`
@@ -58,7 +89,7 @@ Or [build it from source](#building-from-source).
 Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```bash
-git clone https://github.com/arandomhooman/DiscordChatExporter.git
+git clone https://github.com/thetrimti-cmd/DiscordChatExporter.git
 cd DiscordChatExporter
 
 # Run the GUI

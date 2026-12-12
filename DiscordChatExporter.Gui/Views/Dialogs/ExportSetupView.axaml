@@ -244,6 +244,15 @@
               <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding ShouldFormatMarkdown}" />
             </DockPanel>
 
+            <!--  Reaction user enumeration (JSON only)  -->
+            <DockPanel
+              LastChildFill="False"
+              ToolTip.Tip="JSON only. Reaction counts are always retained; this additionally downloads individual reaction users and can substantially slow large exports."
+            >
+              <TextBlock DockPanel.Dock="Left" Text="Individual reaction users (JSON)" />
+              <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding ShouldFetchReactionUsers}" />
+            </DockPanel>
+
             <!--  Download assets  -->
             <DockPanel
               LastChildFill="False"

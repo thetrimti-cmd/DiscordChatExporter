@@ -151,47 +151,41 @@ public sealed class DiscordClientDirectMessageSpecs
     }
 
     private static DiscordClient CreateClient(HttpMessageHandler handler) =>
-        new(
-            "test-token",
-            RateLimitPreference.IgnoreAll,
-            new HttpClient(handler),
-            (_, _) => ValueTask.CompletedTask
+        new("test-token", RateLimitPreference.IgnoreAll, new HttpClient(handler), (_, _) =>
+            ValueTask.CompletedTask
         );
 
     private static HttpResponseMessage Json(HttpStatusCode statusCode, string json) =>
         new(statusCode) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
-    private static string UserJson(string id, string username) =>
-        $$"""
-            { "id": "{{id}}", "username": "{{username}}", "global_name": null, "discriminator": "0", "avatar": null }
-            """;
+    private static string UserJson(string id, string username) => $$"""
+        { "id": "{{id}}", "username": "{{username}}", "global_name": null, "discriminator": "0", "avatar": null }
+        """;
 
     // A recipient's display name is their username with the first letter capitalized.
-    private static string RecipientJson(string id, string username) =>
-        $$"""
-            {
-              "id": "{{id}}",
-              "username": "{{username}}",
-              "global_name": "{{char.ToUpperInvariant(username[0]) + username[1..]}}",
-              "discriminator": "0",
-              "avatar": null
-            }
-            """;
+    private static string RecipientJson(string id, string username) => $$"""
+        {
+          "id": "{{id}}",
+          "username": "{{username}}",
+          "global_name": "{{char.ToUpperInvariant(username[0]) + username[1..]}}",
+          "discriminator": "0",
+          "avatar": null
+        }
+        """;
 
     private static string DirectDmJson(
         string channelId,
         string lastMessageId,
         string recipientId,
         string recipientName
-    ) =>
-        $$"""
-            {
-              "id": "{{channelId}}",
-              "type": 1,
-              "last_message_id": "{{lastMessageId}}",
-              "recipients": [{{RecipientJson(recipientId, recipientName)}}]
-            }
-            """;
+    ) => $$"""
+        {
+          "id": "{{channelId}}",
+          "type": 1,
+          "last_message_id": "{{lastMessageId}}",
+          "recipients": [{{RecipientJson(recipientId, recipientName)}}]
+        }
+        """;
 
     private static string GroupDmJson(
         string channelId,

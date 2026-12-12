@@ -139,9 +139,9 @@ public class DiscordClient(
                                 // Adding a small buffer to the reset time reduces the chance of getting
                                 // rate limited again, because it allows for more requests to be released.
                                 (resetAfterDelay.Value + TimeSpan.FromSeconds(1))
-                                // Sometimes Discord returns an absurdly high value for the reset time, which
-                                // is not actually enforced by the server. So we cap it at a reasonable value.
-                                .Clamp(TimeSpan.Zero, TimeSpan.FromSeconds(60));
+                                    // Sometimes Discord returns an absurdly high value for the reset time, which
+                                    // is not actually enforced by the server. So we cap it at a reasonable value.
+                                    .Clamp(TimeSpan.Zero, TimeSpan.FromSeconds(60));
 
                             try
                             {
@@ -504,18 +504,16 @@ public class DiscordClient(
     private static IEnumerable<Snowflake> GetRecipientIds(JsonElement channelJson)
     {
         // REST responses carry full user objects in "recipients"; some payloads use "recipient_ids".
-        var fromUsers =
-            channelJson
-                .GetPropertyOrNull("recipients")
-                ?.EnumerateArrayOrNull()
-                ?.Select(u => u.GetPropertyOrNull("id")?.GetNonWhiteSpaceStringOrNull())
+        var fromUsers = channelJson
+            .GetPropertyOrNull("recipients")
+            ?.EnumerateArrayOrNull()
+            ?.Select(u => u.GetPropertyOrNull("id")?.GetNonWhiteSpaceStringOrNull())
             ?? [];
 
-        var fromIds =
-            channelJson
-                .GetPropertyOrNull("recipient_ids")
-                ?.EnumerateArrayOrNull()
-                ?.Select(id => id.GetNonWhiteSpaceStringOrNull())
+        var fromIds = channelJson
+            .GetPropertyOrNull("recipient_ids")
+            ?.EnumerateArrayOrNull()
+            ?.Select(id => id.GetNonWhiteSpaceStringOrNull())
             ?? [];
 
         foreach (var raw in fromUsers.Concat(fromIds))
@@ -731,12 +729,13 @@ public class DiscordClient(
             // Voice channels cannot have threads
             .Where(c => !c.IsVoice)
             // Empty channels cannot have threads
-            .Where(c => !c.IsEmpty)
+            .Where(c => c.IsForum || !c.IsEmpty)
+            .Where(c => !c.IsThread)
             // If the 'before' boundary is specified, skip channels that don't have messages
             // for that range, because thread-start event should always be accompanied by a message.
             // Note that we don't perform a similar check for the 'after' boundary, because
             // threads may have messages in range, even if the parent channel doesn't.
-            .Where(c => before is null || c.MayHaveMessagesBefore(before.Value))
+            .Where(c => before is null || c.IsForum || c.MayHaveMessagesBefore(before.Value))
             .ToArray();
 
         // Track yielded thread IDs to avoid duplicates that can occur when a thread transitions

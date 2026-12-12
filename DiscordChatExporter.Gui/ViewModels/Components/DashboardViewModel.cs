@@ -241,8 +241,9 @@ public partial class DashboardViewModel : ViewModelBase
     {
         get
         {
-            var exportableCount = _exportableChannels.Count;
-            return exportableCount > 0 && SelectedChannels.Count >= exportableCount;
+            var selectedIds = GetSelectedExportableChannels().Select(c => c.Id).ToHashSet();
+            return _exportableChannels.Count > 0
+                && _exportableChannels.All(c => selectedIds.Contains(c.Channel.Id));
         }
     }
 
@@ -446,7 +447,7 @@ public partial class DashboardViewModel : ViewModelBase
     {
         foreach (var connection in connections)
         {
-            if (!connection.Channel.IsCategory)
+            if (!connection.Channel.IsCategory && !connection.Channel.IsForum)
                 yield return connection;
 
             if (connection.Children.Count > 0)
@@ -698,11 +699,17 @@ public partial class DashboardViewModel : ViewModelBase
         ClearDirectMessageSearchCommand.NotifyCanExecuteChanged();
     }
 
-    private Channel[] GetSelectedExportableChannels() =>
-        SelectedChannels.Where(c => !c.Channel.IsCategory).Select(c => c.Channel).ToArray();
+    internal Channel[] GetSelectedExportableChannels() =>
+        SelectedChannels
+            .SelectMany(c =>
+                c.Channel.IsForum ? FlattenExportableChannels(c.Children) : new[] { c }
+            )
+            .Where(c => !c.Channel.IsCategory && !c.Channel.IsForum)
+            .Select(c => c.Channel)
+            .DistinctBy(c => c.Id)
+            .ToArray();
 
-    private bool HasSelectedExportableChannels() =>
-        SelectedChannels.Any(c => !c.Channel.IsCategory);
+    private bool HasSelectedExportableChannels() => GetSelectedExportableChannels().Length > 0;
 
     private bool CanExport() =>
         !IsBusy
@@ -712,8 +719,9 @@ public partial class DashboardViewModel : ViewModelBase
 
     private static async ValueTask SetClipboardTextAsync(string text)
     {
-        var clipboard =
-            Avalonia.Application.Current?.ApplicationLifetime?.TryGetTopLevel()?.Clipboard
+        var clipboard = Avalonia
+            .Application.Current?.ApplicationLifetime?.TryGetTopLevel()
+            ?.Clipboard
             ?? throw new ApplicationException("Could not access the clipboard.");
 
         await clipboard.SetTextAsync(text);
@@ -1052,7 +1060,8 @@ public partial class DashboardViewModel : ViewModelBase
             dialog.ShouldDownloadAssets,
             dialog.ShouldReuseAssets,
             _settingsService.Locale,
-            _settingsService.IsUtcNormalizationEnabled
+            _settingsService.IsUtcNormalizationEnabled,
+            dialog.ShouldFetchReactionUsers
         );
 
     private static ManifestChannelInfo BuildManifestInfo(ExportRequest r) =>
@@ -1878,7 +1887,8 @@ public partial class DashboardViewModel : ViewModelBase
             false,
             false,
             _settingsService.Locale,
-            _settingsService.IsUtcNormalizationEnabled
+            _settingsService.IsUtcNormalizationEnabled,
+            _settingsService.LastShouldFetchReactionUsers
         );
 
     internal async Task<ContinueExportRunSummary> RunContinueLoopAsync(

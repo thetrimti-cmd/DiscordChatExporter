@@ -162,57 +162,59 @@ public sealed class DiscordClientMessageRangeSpecs
             ),
         };
 
-    private static string MessageJson(Snowflake id, DateTimeOffset timestamp, string content) =>
-        $$"""
-            {
-              "id": "{{id}}",
-              "type": 0,
-              "flags": 0,
-              "author": {
-                "id": "10",
-                "username": "alice",
-                "global_name": "Alice",
-                "discriminator": "0",
-                "avatar": null
-              },
-              "timestamp": "{{timestamp:O}}",
-              "content": "{{content}}",
-              "attachments": [],
-              "embeds": [],
-              "mentions": []
-            }
-            """;
+    private static string MessageJson(
+        Snowflake id,
+        DateTimeOffset timestamp,
+        string content
+    ) => $$"""
+        {
+          "id": "{{id}}",
+          "type": 0,
+          "flags": 0,
+          "author": {
+            "id": "10",
+            "username": "alice",
+            "global_name": "Alice",
+            "discriminator": "0",
+            "avatar": null
+          },
+          "timestamp": "{{timestamp:O}}",
+          "content": "{{content}}",
+          "attachments": [],
+          "embeds": [],
+          "mentions": []
+        }
+        """;
 
     private static string ThreadStarterJson(
         Snowflake id,
         DateTimeOffset timestamp,
         Snowflake parentChannelId,
         Snowflake parentMessageId
-    ) =>
-        $$"""
-            {
-              "id": "{{id}}",
-              "type": 21,
-              "flags": 0,
-              "author": {
-                "id": "10",
-                "username": "alice",
-                "global_name": "Alice",
-                "discriminator": "0",
-                "avatar": null
-              },
-              "timestamp": "{{timestamp:O}}",
-              "content": "",
-              "attachments": [],
-              "embeds": [],
-              "mentions": [],
-              "message_reference": {
-                "type": 0,
-                "channel_id": "{{parentChannelId}}",
-                "message_id": "{{parentMessageId}}"
-              }
-            }
-            """;
+    ) => $$"""
+        {
+          "id": "{{id}}",
+          "type": 21,
+          "flags": 0,
+          "author": {
+            "id": "10",
+            "username": "alice",
+            "global_name": "Alice",
+            "discriminator": "0",
+            "avatar": null
+          },
+          "timestamp": "{{timestamp:O}}",
+          "content": "",
+          "attachments": [],
+          "embeds": [],
+          "mentions": [],
+          "message_reference": {
+            "type": 0,
+            "channel_id": "{{parentChannelId}}",
+            "message_id": "{{parentMessageId}}"
+          }
+        }
+        """;
 
     private sealed class QueueHttpMessageHandler(IReadOnlyCollection<HttpResponseMessage> responses)
         : HttpMessageHandler

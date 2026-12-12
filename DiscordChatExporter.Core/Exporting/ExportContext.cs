@@ -181,8 +181,10 @@ internal class ExportContext(DiscordClient discord, ExportRequest request, bool 
 
     public void SeedFromConversionData(ConversionData data, IEnumerable<User>? fallbackUsers = null)
     {
-        var fallbackUsersById =
-            fallbackUsers?.GroupBy(u => u.Id).ToDictionary(g => g.Key, g => g.First()) ?? [];
+        var fallbackUsersById = fallbackUsers
+            ?.GroupBy(u => u.Id)
+            .ToDictionary(g => g.Key, g => g.First())
+            ?? [];
 
         foreach (var role in data.Roles)
         {

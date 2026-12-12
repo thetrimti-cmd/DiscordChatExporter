@@ -114,6 +114,12 @@ public abstract class ExportCommandBase : DiscordCommandBase
     public bool ShouldReuseAssets { get; set; } = false;
 
     [CommandOption(
+        "reaction-users",
+        Description = "Include individual reaction users in JSON exports (slower). Reaction counts are always retained."
+    )]
+    public bool ShouldFetchReactionUsers { get; set; }
+
+    [CommandOption(
         "media-dir",
         Description = "Download assets to this directory. "
             + "If not specified, the asset directory path will be derived from the output path."
@@ -173,7 +179,9 @@ public abstract class ExportCommandBase : DiscordCommandBase
 
         // Validate before fetching threads, which can take a long time.
         var mayExportMultipleChannels =
-            channels.Count > 1 || ThreadInclusionMode != ThreadInclusionMode.None;
+            channels.Count > 1
+            || channels.Any(c => c.IsForum)
+            || ThreadInclusionMode != ThreadInclusionMode.None;
         var isValidOutputPath =
             !mayExportMultipleChannels
             || OutputPath.Contains('%')
@@ -192,42 +200,45 @@ public abstract class ExportCommandBase : DiscordCommandBase
         var unwrappedChannels = new List<Channel>(channels);
 
         // Unwrap threads
-        if (ThreadInclusionMode != ThreadInclusionMode.None)
+        var forumChannels = channels.Where(c => c.IsForum).ToArray();
+        if (forumChannels.Length > 0 || ThreadInclusionMode != ThreadInclusionMode.None)
         {
             await console.Output.WriteLineAsync("Fetching threads...");
 
             var fetchedThreadsCount = 0;
             await console
                 .CreateStatusTicker()
-                .StartAsync(
-                    "...",
-                    async ctx =>
-                    {
-                        await foreach (
-                            var thread in Discord.GetChannelThreadsAsync(
-                                channels,
-                                ThreadInclusionMode == ThreadInclusionMode.All,
-                                Before,
-                                After,
-                                cancellationToken
-                            )
+                .StartAsync("...", async ctx =>
+                {
+                    await foreach (
+                        var thread in Discord.GetChannelThreadsAsync(
+                            ThreadInclusionMode == ThreadInclusionMode.None
+                                ? forumChannels
+                                : channels,
+                            ThreadInclusionMode == ThreadInclusionMode.All
+                                || ThreadInclusionMode == ThreadInclusionMode.None,
+                            Before,
+                            After,
+                            cancellationToken
                         )
-                        {
-                            unwrappedChannels.Add(thread);
+                    )
+                    {
+                        unwrappedChannels.Add(thread);
 
-                            ctx.Status(Markup.Escape($"Fetched '{thread.GetHierarchicalName()}'."));
+                        ctx.Status(Markup.Escape($"Fetched '{thread.GetHierarchicalName()}'."));
 
-                            fetchedThreadsCount++;
-                        }
+                        fetchedThreadsCount++;
                     }
-                );
+                });
 
             // Remove forums, as they cannot be exported directly and their constituent threads
             // have already been fetched.
-            unwrappedChannels.RemoveAll(channel => channel.Kind == ChannelKind.GuildForum);
+            unwrappedChannels.RemoveAll(channel => channel.IsForum);
 
             await console.Output.WriteLineAsync($"Fetched {fetchedThreadsCount} thread(s).");
         }
+
+        unwrappedChannels = unwrappedChannels.DistinctBy(c => c.Id).ToList();
 
         if (unwrappedChannels.Count <= 0)
             throw new CommandException("No channels matched the provided export options.");
@@ -266,7 +277,8 @@ public abstract class ExportCommandBase : DiscordCommandBase
                             ShouldDownloadAssets,
                             ShouldReuseAssets,
                             Locale,
-                            IsUtcNormalizationEnabled
+                            IsUtcNormalizationEnabled,
+                            ShouldFetchReactionUsers
                         )
                     )
                 );

@@ -56,8 +56,7 @@ public static partial class HtmlExportMerger
 
         var spliceAt = FindChatlogCloseBeforePostamble(oldHtml);
         var totalCount = oldIdStrings.Length + newIdStrings.Length;
-        var countMatch =
-            FindCountInPostamble(oldHtml)
+        var countMatch = FindCountInPostamble(oldHtml)
             ?? throw new InvalidExportException(
                 "Could not locate the message count in the HTML export's postamble."
             );

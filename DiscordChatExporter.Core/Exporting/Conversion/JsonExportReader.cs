@@ -407,37 +407,25 @@ public static class JsonExportReader
         }
 
         return new ConversionData(
-            ParseArray(
-                json,
-                "members",
-                member => new ConversionMember(
-                    GetString(member, "id"),
-                    GetString(member, "displayName"),
-                    GetAssetUrlOrNull(member, "avatarUrl"),
-                    GetStringOrNull(member, "colorHex"),
-                    ParseArray(member, "roleIds", roleId => GetString(roleId))
-                )
-            ),
-            ParseArray(
-                json,
-                "roles",
-                role => new ConversionRole(
-                    GetString(role, "id"),
-                    GetString(role, "name"),
-                    GetStringOrNull(role, "colorHex"),
-                    GetInt32(role, "position")
-                )
-            ),
-            ParseArray(
-                json,
-                "channels",
-                channel => new ConversionChannel(
-                    GetString(channel, "id"),
-                    GetString(channel, "name"),
-                    GetStringOrNull(channel, "type"),
-                    GetBoolean(channel, "isVoice")
-                )
-            ),
+            ParseArray(json, "members", member => new ConversionMember(
+                GetString(member, "id"),
+                GetString(member, "displayName"),
+                GetAssetUrlOrNull(member, "avatarUrl"),
+                GetStringOrNull(member, "colorHex"),
+                ParseArray(member, "roleIds", roleId => GetString(roleId))
+            )),
+            ParseArray(json, "roles", role => new ConversionRole(
+                GetString(role, "id"),
+                GetString(role, "name"),
+                GetStringOrNull(role, "colorHex"),
+                GetInt32(role, "position")
+            )),
+            ParseArray(json, "channels", channel => new ConversionChannel(
+                GetString(channel, "id"),
+                GetString(channel, "name"),
+                GetStringOrNull(channel, "type"),
+                GetBoolean(channel, "isVoice")
+            )),
             ParseArray(json, "emojis", ParseConversionEmoji)
         );
     }
@@ -618,10 +606,8 @@ public static class JsonExportReader
             role => role.Id
         );
         var channels = conversionData?.Channels ?? legacyConversionData?.Channels ?? [];
-        var emojis = MergeByKey(
-            conversionData?.Emojis ?? [],
-            inlineEmojis,
-            emoji => $"{emoji.Id}|{emoji.Name}|{emoji.IsAnimated}"
+        var emojis = MergeByKey(conversionData?.Emojis ?? [], inlineEmojis, emoji =>
+            $"{emoji.Id}|{emoji.Name}|{emoji.IsAnimated}"
         );
 
         return new ConversionData(members, roles, channels, emojis);

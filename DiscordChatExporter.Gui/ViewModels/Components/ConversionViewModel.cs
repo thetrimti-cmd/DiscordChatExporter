@@ -38,8 +38,7 @@ public sealed partial class ConversionViewModel(
     private readonly Func<
         FilePickerFileType[],
         Task<IReadOnlyList<string>>
-    > _promptMultipleFilePathsAsync =
-        promptMultipleFilePathsAsync
+    > _promptMultipleFilePathsAsync = promptMultipleFilePathsAsync
         ?? (fileTypes => dialogManager.PromptMultipleFilePathsAsync(fileTypes));
     private readonly Func<string, Task<string?>> _promptDirectoryPathAsync =
         promptDirectoryPathAsync
@@ -53,8 +52,7 @@ public sealed partial class ConversionViewModel(
         ExportFormat,
         CancellationToken,
         ValueTask<ExportResult>
-    > _convertParsedAsync =
-        convertParsedAsync
+    > _convertParsedAsync = convertParsedAsync
         ?? (
             convertAsync is not null
                 ? (_, sourceFilePath, outputFilePath, format, cancellationToken) =>
@@ -62,8 +60,8 @@ public sealed partial class ConversionViewModel(
                 : ExportConverter.ConvertAsync
         );
     private readonly Func<string, bool> _outputFileExists = outputFileExists ?? File.Exists;
-    private readonly Func<string, StringComparer> _pathComparerForPath =
-        pathComparerForPath ?? FileSystemPathComparer.GetComparerForPath;
+    private readonly Func<string, StringComparer> _pathComparerForPath = pathComparerForPath
+        ?? FileSystemPathComparer.GetComparerForPath;
 
     private const string ConvertedMessage = "Converted";
     private const string CanceledMessage = "Canceled";

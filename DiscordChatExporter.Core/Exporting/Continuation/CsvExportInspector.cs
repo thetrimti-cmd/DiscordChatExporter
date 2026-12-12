@@ -18,8 +18,7 @@ public static class CsvExportInspector
         CancellationToken cancellationToken = default
     )
     {
-        var channelId =
-            FileNameChannelId.TryParse(filePath)
+        var channelId = FileNameChannelId.TryParse(filePath)
             ?? throw new InvalidExportException(
                 "Could not determine the channel for this CSV export. "
                     + "Keep the default file name (it includes the channel id) or re-export."

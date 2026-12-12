@@ -166,15 +166,13 @@ public class ManifestWriterSpecs : IDisposable
         // the read-merge-write race would clobber entries (last-writer-wins on the whole file).
         const int count = 50;
 
-        await Parallel.ForEachAsync(
-            Enumerable.Range(0, count),
-            async (i, ct) =>
-                await ManifestWriter.WriteAsync(
-                    _dir,
-                    [Entry($"file{i}.json", i)],
-                    DateTimeOffset.UnixEpoch,
-                    ct
-                )
+        await Parallel.ForEachAsync(Enumerable.Range(0, count), async (i, ct) =>
+            await ManifestWriter.WriteAsync(
+                _dir,
+                [Entry($"file{i}.json", i)],
+                DateTimeOffset.UnixEpoch,
+                ct
+            )
         );
 
         var manifest = await ManifestReader.TryReadAsync(

@@ -17,7 +17,7 @@ public class ChannelExporter(DiscordClient discord)
     )
     {
         // Forum channels don't have messages, they are just a list of threads
-        if (request.Channel.Kind == ChannelKind.GuildForum)
+        if (request.Channel.IsForum)
         {
             throw new DiscordChatExporterException(
                 $"Channel '{request.Channel.Name}' "

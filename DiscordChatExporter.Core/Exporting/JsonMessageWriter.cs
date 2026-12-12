@@ -463,6 +463,10 @@ internal class JsonMessageWriter(Stream stream, ExportContext context)
         // Original schema did not account for threads, so 'category' actually refers to the parent channel
         _writer.WriteString("categoryId", Context.Request.Channel.Parent?.Id.ToString());
         _writer.WriteString("category", Context.Request.Channel.Parent?.Name);
+        _writer.WriteString("parentType", Context.Request.Channel.Parent?.Kind.ToString());
+        _writer.WriteBoolean("isArchived", Context.Request.Channel.IsArchived);
+        if (Context.Request.Channel.IsThread && Context.Request.Channel.Parent?.IsForum == true)
+            _writer.WriteString("starterMessageId", Context.Request.Channel.Id.ToString());
 
         _writer.WriteString("name", Context.Request.Channel.Name);
         _writer.WriteString("topic", Context.Request.Channel.Topic);
@@ -574,19 +578,26 @@ internal class JsonMessageWriter(Stream stream, ExportContext context)
 
             _writer.WriteNumber("count", reaction.Count);
 
-            // Reaction authors
+            // The per-reaction flag also works when continuation merges differently configured exports.
+            _writer.WriteBoolean(
+                "usersFetched",
+                Context.Request.ShouldFetchReactionUsers && !Context.IsOffline
+            );
             _writer.WriteStartArray("users");
 
-            await foreach (
-                var user in Context.Discord.GetMessageReactionsAsync(
-                    Context.Request.Channel.Id,
-                    message.Id,
-                    reaction.Emoji,
-                    cancellationToken
-                )
-            )
+            if (Context.Request.ShouldFetchReactionUsers && !Context.IsOffline)
             {
-                await WriteUserAsync(user, false, cancellationToken);
+                await foreach (
+                    var user in Context.Discord.GetMessageReactionsAsync(
+                        Context.Request.Channel.Id,
+                        message.Id,
+                        reaction.Emoji,
+                        cancellationToken
+                    )
+                )
+                {
+                    await WriteUserAsync(user, false, cancellationToken);
+                }
             }
 
             _writer.WriteEndArray();
@@ -764,6 +775,7 @@ internal class JsonMessageWriter(Stream stream, ExportContext context)
             _writer.WritePropertyName("emoji");
             await WriteEmojiAsync(reaction.Emoji, cancellationToken);
             _writer.WriteNumber("count", reaction.Count);
+            _writer.WriteBoolean("usersFetched", false);
             _writer.WriteStartArray("users");
             _writer.WriteEndArray();
             _writer.WriteEndObject();

@@ -143,8 +143,7 @@ public partial record Message
         var id = json.GetProperty("id").GetNonWhiteSpaceString().Pipe(Snowflake.Parse);
         var kind = json.GetProperty("type").GetInt32().Pipe(t => (MessageKind)t);
 
-        var flags =
-            json.GetPropertyOrNull("flags")?.GetInt32OrNull()?.Pipe(f => (MessageFlags)f)
+        var flags = json.GetPropertyOrNull("flags")?.GetInt32OrNull()?.Pipe(f => (MessageFlags)f)
             ?? MessageFlags.None;
 
         var author = json.GetProperty("author").Pipe(User.Parse);
@@ -157,11 +156,10 @@ public partial record Message
         var isPinned = json.GetPropertyOrNull("pinned")?.GetBooleanOrNull() ?? false;
         var content = json.GetPropertyOrNull("content")?.GetStringOrNull() ?? "";
 
-        var attachments =
-            json.GetPropertyOrNull("attachments")
-                ?.EnumerateArrayOrNull()
-                ?.Select(Attachment.Parse)
-                .ToArray()
+        var attachments = json.GetPropertyOrNull("attachments")
+            ?.EnumerateArrayOrNull()
+            ?.Select(Attachment.Parse)
+            .ToArray()
             ?? [];
 
         var embeds = NormalizeEmbeds(
@@ -169,22 +167,22 @@ public partial record Message
                 ?? []
         );
 
-        var stickers =
-            json.GetPropertyOrNull("sticker_items")
-                ?.EnumerateArrayOrNull()
-                ?.Select(Sticker.Parse)
-                .ToArray()
+        var stickers = json.GetPropertyOrNull("sticker_items")
+            ?.EnumerateArrayOrNull()
+            ?.Select(Sticker.Parse)
+            .ToArray()
             ?? [];
 
-        var reactions =
-            json.GetPropertyOrNull("reactions")
-                ?.EnumerateArrayOrNull()
-                ?.Select(Reaction.Parse)
-                .ToArray()
+        var reactions = json.GetPropertyOrNull("reactions")
+            ?.EnumerateArrayOrNull()
+            ?.Select(Reaction.Parse)
+            .ToArray()
             ?? [];
 
-        var mentionedUsers =
-            json.GetPropertyOrNull("mentions")?.EnumerateArrayOrNull()?.Select(User.Parse).ToArray()
+        var mentionedUsers = json.GetPropertyOrNull("mentions")
+            ?.EnumerateArrayOrNull()
+            ?.Select(User.Parse)
+            .ToArray()
             ?? [];
 
         var messageReference = json.GetPropertyOrNull("message_reference")

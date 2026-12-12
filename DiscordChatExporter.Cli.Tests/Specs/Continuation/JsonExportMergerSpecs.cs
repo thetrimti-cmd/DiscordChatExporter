@@ -12,17 +12,16 @@ namespace DiscordChatExporter.Cli.Tests.Specs.Continuation;
 
 public class JsonExportMergerSpecs
 {
-    private static string Existing(string messages, int count) =>
-        $$"""
-            {
-              "guild": { "id": "111", "name": "G" },
-              "channel": { "id": "222", "name": "C" },
-              "dateRange": { "after": null, "before": null },
-              "exportedAt": "2021-01-01T00:00:00+00:00",
-              "messages": [{{messages}}],
-              "messageCount": {{count}}
-            }
-            """;
+    private static string Existing(string messages, int count) => $$"""
+        {
+          "guild": { "id": "111", "name": "G" },
+          "channel": { "id": "222", "name": "C" },
+          "dateRange": { "after": null, "before": null },
+          "exportedAt": "2021-01-01T00:00:00+00:00",
+          "messages": [{{messages}}],
+          "messageCount": {{count}}
+        }
+        """;
 
     private const string MsgA =
         """{ "id": "1000", "type": "Default", "timestamp": "2021-07-19T13:34:18+00:00", "content": "a" }""";

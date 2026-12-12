@@ -140,4 +140,27 @@ public sealed class DashboardCommandGatingTests
         vm.SelectedChannels.Should().BeEmpty();
         vm.AllChannelsSelected.Should().BeFalse();
     }
+
+    [AvaloniaFact]
+    public void Selecting_a_forum_exports_its_posts_once_even_when_a_post_is_also_selected()
+    {
+        var vm = CreateViewModel();
+        Authenticate(vm);
+        var forum = CreateChannel(10, ChannelKind.GuildForum);
+        var first = new ChannelConnection(
+            CreateChannel(11, ChannelKind.GuildPublicThread, forum),
+            []
+        );
+        var second = new ChannelConnection(
+            CreateChannel(12, ChannelKind.GuildPublicThread, forum),
+            []
+        );
+        var container = new ChannelConnection(forum, [first, second]);
+        vm.AvailableChannels = [container];
+        vm.SelectedChannels.Add(container);
+        vm.SelectedChannels.Add(first);
+        vm.GetSelectedExportableChannels().Select(c => c.Id.Value).Should().Equal(11, 12);
+        vm.AllChannelsSelected.Should().BeTrue();
+        vm.ExportCommand.CanExecute(null).Should().BeTrue();
+    }
 }

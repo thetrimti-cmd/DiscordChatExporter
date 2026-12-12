@@ -80,6 +80,9 @@ public partial class ExportSetupViewModel(
     public partial bool ShouldReuseAssets { get; set; }
 
     [ObservableProperty]
+    public partial bool ShouldFetchReactionUsers { get; set; }
+
+    [ObservableProperty]
     public partial string? AssetsDirPath { get; set; }
 
     [ObservableProperty]
@@ -132,6 +135,7 @@ public partial class ExportSetupViewModel(
         ShouldFormatMarkdown = settingsService.LastShouldFormatMarkdown;
         ShouldDownloadAssets = settingsService.LastShouldDownloadAssets;
         ShouldReuseAssets = settingsService.LastShouldReuseAssets;
+        ShouldFetchReactionUsers = settingsService.LastShouldFetchReactionUsers;
         AssetsDirPath = settingsService.LastAssetsDirPath;
 
         // Show the "advanced options" section by default if any
@@ -143,6 +147,7 @@ public partial class ExportSetupViewModel(
             || !string.IsNullOrWhiteSpace(MessageFilterValue)
             || ShouldDownloadAssets
             || ShouldReuseAssets
+            || ShouldFetchReactionUsers
             || !string.IsNullOrWhiteSpace(AssetsDirPath)
             || IsReverseMessageOrder;
 
@@ -216,6 +221,7 @@ public partial class ExportSetupViewModel(
         settingsService.LastShouldFormatMarkdown = ShouldFormatMarkdown;
         settingsService.LastShouldDownloadAssets = ShouldDownloadAssets;
         settingsService.LastShouldReuseAssets = ShouldReuseAssets;
+        settingsService.LastShouldFetchReactionUsers = ShouldFetchReactionUsers;
         settingsService.LastAssetsDirPath = AssetsDirPath;
 
         Close(true);

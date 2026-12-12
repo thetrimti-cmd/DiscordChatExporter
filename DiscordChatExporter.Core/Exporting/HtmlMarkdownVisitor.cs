@@ -214,8 +214,8 @@ internal partial class HtmlMarkdownVisitor(
     )
     {
         var jumboClass = isJumbo ? "chatlog__emoji--large" : "";
-        var imageUrl =
-            context.TryGetEmojiImageUrl(emoji.Id, emoji.Name, emoji.IsAnimated) ?? emoji.ImageUrl;
+        var imageUrl = context.TryGetEmojiImageUrl(emoji.Id, emoji.Name, emoji.IsAnimated)
+            ?? emoji.ImageUrl;
         var resolvedImageUrl = SanitizeHtmlAssetUrl(
             await context.ResolveAssetUrlAsync(imageUrl, cancellationToken)
         );

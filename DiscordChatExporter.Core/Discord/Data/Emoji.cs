@@ -40,8 +40,8 @@ public partial record Emoji
             ?.Pipe(Snowflake.Parse);
 
         // Names may be missing on custom emoji within reactions
-        var name =
-            json.GetPropertyOrNull("name")?.GetNonWhiteSpaceStringOrNull() ?? "Unknown Emoji";
+        var name = json.GetPropertyOrNull("name")?.GetNonWhiteSpaceStringOrNull()
+            ?? "Unknown Emoji";
 
         var isAnimated = json.GetPropertyOrNull("animated")?.GetBooleanOrNull() ?? false;
 

@@ -696,62 +696,62 @@ public sealed class JsonExportReaderSpecs : IDisposable
         [
             "missing-guild-id.json",
             """
-                {
-                  "guild": {
-                    "name": "Test Guild",
-                    "iconUrl": ""
-                  },
-                  "channel": {
-                    "id": "2",
-                    "type": "GuildTextChat",
-                    "categoryId": null,
-                    "category": null,
-                    "name": "test-channel",
-                    "topic": "topic"
-                  },
-                  "messages": []
-                }
-                """,
+            {
+              "guild": {
+                "name": "Test Guild",
+                "iconUrl": ""
+              },
+              "channel": {
+                "id": "2",
+                "type": "GuildTextChat",
+                "categoryId": null,
+                "category": null,
+                "name": "test-channel",
+                "topic": "topic"
+              },
+              "messages": []
+            }
+            """,
         ];
 
         yield return
         [
             "null-message-author.json",
             """
+            {
+              "guild": {
+                "id": "1",
+                "name": "Test Guild",
+                "iconUrl": ""
+              },
+              "channel": {
+                "id": "2",
+                "type": "GuildTextChat",
+                "categoryId": null,
+                "category": null,
+                "name": "test-channel",
+                "topic": "topic"
+              },
+              "messages": [
                 {
-                  "guild": {
-                    "id": "1",
-                    "name": "Test Guild",
-                    "iconUrl": ""
-                  },
-                  "channel": {
-                    "id": "2",
-                    "type": "GuildTextChat",
-                    "categoryId": null,
-                    "category": null,
-                    "name": "test-channel",
-                    "topic": "topic"
-                  },
-                  "messages": [
-                    {
-                      "id": "1001",
-                      "type": "Default",
-                      "timestamp": "1970-01-01T00:16:41.0000000+00:00",
-                      "timestampEdited": null,
-                      "callEndedTimestamp": null,
-                      "isPinned": false,
-                      "content": "bad",
-                      "author": null,
-                      "attachments": [],
-                      "embeds": [],
-                      "stickers": [],
-                      "reactions": [],
-                      "mentions": [],
-                      "inlineEmojis": []
-                    }
-                  ]
+                  "id": "1001",
+                  "type": "Default",
+                  "timestamp": "1970-01-01T00:16:41.0000000+00:00",
+                  "timestampEdited": null,
+                  "callEndedTimestamp": null,
+                  "isPinned": false,
+                  "content": "bad",
+                  "author": null,
+                  "attachments": [],
+                  "embeds": [],
+                  "stickers": [],
+                  "reactions": [],
+                  "mentions": [],
+                  "inlineEmojis": []
                 }
-                """,
+              ]
+            }
+            """,
         ];
     }
 
