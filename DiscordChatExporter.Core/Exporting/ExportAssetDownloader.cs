@@ -17,7 +17,8 @@ internal partial class ExportAssetDownloader(
     string workingDirPath,
     bool reuse,
     HttpClient? httpClient = null,
-    long maxFileSizeBytes = 512 * 1024 * 1024
+    long maxFileSizeBytes = 512 * 1024 * 1024,
+    Action<int>? onBytes = null
 )
 {
     private static readonly AsyncKeyedLocker<string> Locker = new();
@@ -129,7 +130,7 @@ internal partial class ExportAssetDownloader(
             );
     }
 
-    private static async ValueTask CopyToAsync(
+    private async ValueTask CopyToAsync(
         HttpContent content,
         Stream output,
         long maxFileSizeBytes,
@@ -147,6 +148,7 @@ internal partial class ExportAssetDownloader(
             if (bytesRead <= 0)
                 return;
 
+            onBytes?.Invoke(bytesRead);
             totalBytesRead += bytesRead;
             if (totalBytesRead > maxFileSizeBytes)
             {

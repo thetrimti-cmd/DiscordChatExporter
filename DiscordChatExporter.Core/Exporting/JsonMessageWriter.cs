@@ -466,7 +466,22 @@ internal class JsonMessageWriter(Stream stream, ExportContext context)
         _writer.WriteString("parentType", Context.Request.Channel.Parent?.Kind.ToString());
         _writer.WriteBoolean("isArchived", Context.Request.Channel.IsArchived);
         if (Context.Request.Channel.IsThread && Context.Request.Channel.Parent?.IsForum == true)
+        {
             _writer.WriteString("starterMessageId", Context.Request.Channel.Id.ToString());
+            _writer.WriteString("ownerId", Context.Request.Channel.OwnerId);
+            _writer.WriteStartArray("tags");
+            if (Context.Request.Channel.AppliedTags is { } tags)
+            {
+                foreach (var tag in tags)
+                {
+                    _writer.WriteStartObject();
+                    _writer.WriteString("id", tag.Key);
+                    _writer.WriteString("name", tag.Value);
+                    _writer.WriteEndObject();
+                }
+            }
+            _writer.WriteEndArray();
+        }
 
         _writer.WriteString("name", Context.Request.Channel.Name);
         _writer.WriteString("topic", Context.Request.Channel.Topic);

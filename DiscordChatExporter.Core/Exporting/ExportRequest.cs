@@ -89,6 +89,8 @@ public partial class ExportRequest
 
         AssetsDirPath = !string.IsNullOrWhiteSpace(assetsDirPath)
             ? FormatPath(assetsDirPath, Guild, Channel, After, Before)
+            : shouldReuseAssets && channel.Parent?.IsForum == true
+                ? Path.Combine(OutputDirPath, "Forum-assets")
             : $"{OutputFilePath}_Files{Path.DirectorySeparatorChar}";
 
         CultureInfo = Locale?.Pipe(CultureInfo.GetCultureInfo);

@@ -21,6 +21,10 @@ public partial record Channel(
     Snowflake? LastMessageId
 ) : IHasId
 {
+    public IReadOnlyDictionary<string, string>? AvailableTags { get; init; }
+    public IReadOnlyDictionary<string, string>? AppliedTags { get; init; }
+    public string? OwnerId { get; init; }
+
     public bool IsDirect { get; } =
         Kind is ChannelKind.DirectTextChat or ChannelKind.DirectGroupTextChat;
 
@@ -115,6 +119,15 @@ public partial record Channel
             topic,
             isArchived,
             lastMessageId
-        );
+        )
+        {
+            AvailableTags = json.TryGetProperty("available_tags", out var tags) && tags.ValueKind == JsonValueKind.Array
+                ? tags.EnumerateArray().ToDictionary(t => t.GetProperty("id").ToString(),
+                    t => t.GetProperty("name").ToString()) : null,
+            AppliedTags = json.TryGetProperty("applied_tags", out var applied) && applied.ValueKind == JsonValueKind.Array
+                ? applied.EnumerateArray().Select(t => t.ToString()).Distinct()
+                    .ToDictionary(id => id, id => parent?.AvailableTags?.GetValueOrDefault(id) ?? id) : null,
+            OwnerId = json.GetPropertyOrNull("owner_id")?.GetStringOrNull(),
+        };
     }
 }

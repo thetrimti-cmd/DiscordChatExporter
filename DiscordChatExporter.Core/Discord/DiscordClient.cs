@@ -33,6 +33,7 @@ public class DiscordClient(
         cancellationToken
     ) => new ValueTask(Task.Delay(delay, cancellationToken));
     private TokenKind? _resolvedTokenKind;
+    private readonly RequestScheduler _scheduler = new();
 
     public event EventHandler<RateLimitState>? RateLimitChanged;
 
@@ -83,7 +84,13 @@ public class DiscordClient(
     )
     {
         var resilienceContext = ResilienceContextPool.Shared.Get(cancellationToken);
-        resilienceContext.Properties.Set(Http.RateLimitDelayHandlerKey, WaitForRateLimitAsync);
+        TimeSpan? retry = null;
+        Action? release = null;
+        resilienceContext.Properties.Set(Http.RateLimitDelayHandlerKey, async (fallback, ct) =>
+        {
+            await WaitForRateLimitAsync(retry ?? fallback, ct);
+            release?.Invoke();
+        });
 
         try
         {
@@ -101,64 +108,11 @@ public class DiscordClient(
 
                     configureRequest?.Invoke(request);
 
-                    var response = await _httpClient.SendAsync(
-                        request,
-                        HttpCompletionOption.ResponseHeadersRead,
+                    return await _scheduler.SendAsync(
+                        _httpClient, request, rateLimitPreference.IsRespectedFor(tokenKind),
+                        WaitForRateLimitAsync, (delay, expire) => (retry, release) = (delay, expire),
                         innerContext.CancellationToken
                     );
-
-                    // Discord has advisory rate limits (communicated via response headers), but they are typically
-                    // way stricter than the actual rate limits enforced by the server.
-                    // The user may choose to ignore the advisory rate limits and only retry on hard rate limits,
-                    // if they want to prioritize speed over compliance (and safety of their account/bot).
-                    // https://github.com/Tyrrrz/DiscordChatExporter/issues/1021
-                    if (
-                        response.StatusCode != HttpStatusCode.TooManyRequests
-                        && rateLimitPreference.IsRespectedFor(tokenKind)
-                    )
-                    {
-                        var remainingRequestCount = response
-                            .Headers.TryGetValue("X-RateLimit-Remaining")
-                            ?.Pipe(s => int.ParseOrNull(s, CultureInfo.InvariantCulture));
-
-                        var resetAfterDelay = response
-                            .Headers.TryGetValue("X-RateLimit-Reset-After")
-                            ?.Pipe(s => double.ParseOrNull(s, CultureInfo.InvariantCulture))
-                            ?.Pipe(TimeSpan.FromSeconds);
-
-                        // If this was the last request available before hitting the rate limit,
-                        // wait out the reset time so that future requests can succeed.
-                        // This may add an unnecessary delay in case the user doesn't intend to
-                        // make any more requests, but implementing a smarter solution would
-                        // require properly keeping track of Discord's global/per-route/per-resource
-                        // rate limits and that's just way too much effort.
-                        // https://discord.com/developers/docs/topics/rate-limits
-                        if (remainingRequestCount <= 0 && resetAfterDelay is not null)
-                        {
-                            var delay =
-                                // Adding a small buffer to the reset time reduces the chance of getting
-                                // rate limited again, because it allows for more requests to be released.
-                                (resetAfterDelay.Value + TimeSpan.FromSeconds(1))
-                                    // Sometimes Discord returns an absurdly high value for the reset time, which
-                                    // is not actually enforced by the server. So we cap it at a reasonable value.
-                                    .Clamp(TimeSpan.Zero, TimeSpan.FromSeconds(60));
-
-                            try
-                            {
-                                await response.Content.LoadIntoBufferAsync(
-                                    innerContext.CancellationToken
-                                );
-                                await WaitForRateLimitAsync(delay, innerContext.CancellationToken);
-                            }
-                            catch
-                            {
-                                response.Dispose();
-                                throw;
-                            }
-                        }
-                    }
-
-                    return response;
                 },
                 resilienceContext
             );
@@ -232,12 +186,12 @@ public class DiscordClient(
         return await response.Content.ReadAsJsonAsync(cancellationToken);
     }
 
-    private static async ValueTask<DiscordChatExporterException> CreateFailedResponseExceptionAsync(
+    private static ValueTask<DiscordChatExporterException> CreateFailedResponseExceptionAsync(
         string url,
         HttpResponseMessage response,
         CancellationToken cancellationToken = default
     ) =>
-        response.StatusCode switch
+        ValueTask.FromResult(response.StatusCode switch
         {
             HttpStatusCode.Unauthorized => new DiscordChatExporterException(
                 "Authentication token is invalid.",
@@ -258,11 +212,10 @@ public class DiscordClient(
                     .StatusCode.ToString()
                     .SeparateWords(' ')
                     .ToLowerInvariant()}.
-                Response content: {await response.Content.ReadAsStringAsync(cancellationToken)}
                 """,
                 true
             ),
-        };
+        });
 
     private async ValueTask<JsonElement?> TryGetJsonResponseAsync(
         string url,
@@ -435,7 +388,38 @@ public class DiscordClient(
         return Guild.Parse(response);
     }
 
+    private readonly DiscoveryCache<Channel[]> _channels = new(TimeSpan.FromMinutes(5));
+    private readonly DiscoveryCache<Role[]> _roles = new(TimeSpan.FromMinutes(5));
+    private readonly DiscoveryCache<Member?> _members = new(TimeSpan.FromMinutes(5));
+    private readonly DiscoveryCache<JsonElement> _active = new(TimeSpan.FromSeconds(30));
+    private readonly DiscoveryCache<Channel[]> _posts = new(TimeSpan.FromSeconds(30), 128);
+    private long _mediaBytes;
+    public long MediaBytes => Interlocked.Read(ref _mediaBytes);
+    internal void AddMediaBytes(int count) => Interlocked.Add(ref _mediaBytes, count);
+
+    public ValueTask<Channel[]> DiscoverPostsAsync(Channel parent, bool archived, CancellationToken ct) =>
+        _posts.GetAsync($"{parent.Id}/{archived}", async () =>
+            await GetChannelThreadsAsync([parent], archived, cancellationToken: ct).ToArrayAsync(ct), ct);
+
     public async IAsyncEnumerable<Channel> GetGuildChannelsAsync(
+        Snowflake guildId,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default
+    )
+    {
+        if (guildId == Guild.DirectMessages.Id)
+        {
+            await foreach (var channel in FetchChannelsAsync(guildId, cancellationToken))
+                yield return channel;
+            yield break;
+        }
+        var list = await _channels.GetAsync(guildId.ToString(), async () =>
+            await FetchChannelsAsync(guildId, cancellationToken).ToArrayAsync(cancellationToken),
+            cancellationToken);
+        foreach (var item in list)
+            yield return item;
+    }
+
+    private async IAsyncEnumerable<Channel> FetchChannelsAsync(
         Snowflake guildId,
         [EnumeratorCancellation] CancellationToken cancellationToken = default
     )
@@ -561,7 +545,7 @@ public class DiscordClient(
 
         if (!response.IsSuccessStatusCode)
         {
-            var reason = await ReadDiscordErrorReasonAsync(response, cancellationToken);
+            var reason = (await ReadDiscordErrorReasonAsync(response, cancellationToken)).Replace(token, "[redacted]", StringComparison.Ordinal);
             throw new DiscordChatExporterException(
                 $"Discord would not open a DM with user {userId}: {reason}."
             );
@@ -637,9 +621,14 @@ public class DiscordClient(
         if (guildId == Guild.DirectMessages.Id)
             yield break;
 
-        var response = await GetJsonResponseAsync($"guilds/{guildId}/roles", cancellationToken);
-        foreach (var roleJson in response.EnumerateArray())
-            yield return Role.Parse(roleJson);
+        var url = $"guilds/{guildId}/roles";
+        var roles = await _roles.GetAsync(url, async () =>
+        {
+            var response = await GetJsonResponseAsync(url, cancellationToken);
+            return response.EnumerateArray().Select(j => Role.Parse(j)).ToArray();
+        }, cancellationToken);
+        foreach (var role in roles)
+            yield return role;
     }
 
     public async ValueTask<Member?> TryGetGuildMemberAsync(
@@ -651,11 +640,12 @@ public class DiscordClient(
         if (guildId == Guild.DirectMessages.Id)
             return null;
 
-        var response = await TryGetJsonResponseAsync(
-            $"guilds/{guildId}/members/{memberId}",
-            cancellationToken
-        );
-        return response?.Pipe(j => Member.Parse(j, guildId));
+        var url = $"guilds/{guildId}/members/{memberId}";
+        return await _members.GetAsync(url, async () =>
+        {
+            var response = await TryGetJsonResponseAsync(url, cancellationToken);
+            return response?.Pipe(j => Member.Parse(j, guildId));
+        }, cancellationToken);
     }
 
     public async ValueTask<Invite?> TryGetInviteAsync(
@@ -755,6 +745,7 @@ public class DiscordClient(
                 {
                     // Offset is just the index of the last thread in the previous batch
                     var currentOffset = 0;
+                    var pageStarts = new HashSet<string>();
                     while (true)
                     {
                         var url = new UrlBuilder()
@@ -769,6 +760,11 @@ public class DiscordClient(
                         var response = await TryGetJsonResponseAsync(url, cancellationToken);
                         if (response is null)
                             break;
+
+                        var page = response.Value.GetProperty("threads");
+                        if (response.Value.GetProperty("has_more").GetBoolean()
+                            && (page.GetArrayLength() == 0 || !pageStarts.Add(page[0].GetProperty("id").ToString())))
+                            throw new DiscordChatExporterException("Thread search stopped advancing. Retry discovery.");
 
                         var breakOuter = false;
 
@@ -813,10 +809,9 @@ public class DiscordClient(
             {
                 var parentsById = filteredChannels.ToDictionary(c => c.Id);
 
-                var response = await GetJsonResponseAsync(
-                    $"guilds/{guildId}/threads/active",
-                    cancellationToken
-                );
+                var url = $"guilds/{guildId}/threads/active";
+                var response = await _active.GetAsync(url,
+                    () => GetJsonResponseAsync(url, cancellationToken), cancellationToken);
 
                 foreach (var threadJson in response.GetProperty("threads").EnumerateArray())
                 {
@@ -841,9 +836,10 @@ public class DiscordClient(
             {
                 foreach (var channel in filteredChannels)
                 {
-                    foreach (var archiveType in new[] { "public", "private" })
+                    foreach (var archiveType in channel.IsForum ? new[] { "public" } : new[] { "public", "private" })
                     {
                         string? currentBefore = null;
+                        var cursors = new HashSet<string>();
 
                         while (true)
                         {
@@ -877,6 +873,8 @@ public class DiscordClient(
 
                             if (!response.Value.GetProperty("has_more").GetBoolean())
                                 break;
+                            if (currentBefore is null || !cursors.Add(currentBefore))
+                                throw new DiscordChatExporterException("Archive cursor stopped advancing. Retry discovery.");
                         }
                     }
                 }

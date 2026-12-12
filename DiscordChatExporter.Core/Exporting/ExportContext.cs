@@ -30,7 +30,8 @@ internal class ExportContext(DiscordClient discord, ExportRequest request, bool 
 
     private readonly ExportAssetDownloader _assetDownloader = new(
         request.AssetsDirPath,
-        request.ShouldReuseAssets
+        request.ShouldReuseAssets,
+        onBytes: discord.AddMediaBytes
     );
 
     public DiscordClient Discord { get; } = discord;
