@@ -16,6 +16,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: python -m unittest discover -s tests -v
+      - run: python -m tests.forum_scale 1500
       - run: dotnet test DiscordChatExporter.Cli.Tests -p:CSharpier_Bypass=true -c Release --filter "FullyQualifiedName~ForumArchiveSpecs|FullyQualifiedName~Conversion|FullyQualifiedName~Continuation|FullyQualifiedName~Manifest|FullyQualifiedName~EtaEstimatorSpecs|FullyQualifiedName~ExportProgressSpecs|FullyQualifiedName~ExportFormatSpecs|FullyQualifiedName~ExportSummarizerSpecs|FullyQualifiedName~ExportCatalogBuilderSpecs|FullyQualifiedName~ExportContextAssetSpecs|FullyQualifiedName~DiscordDataParsingSpecs|FullyQualifiedName~DiscordClientMessageRangeSpecs|FullyQualifiedName~RateLimitSpecs|FullyQualifiedName~CountMessagesParsingSpecs|FullyQualifiedName~MessageCountEstimatorSpecs|FullyQualifiedName~MessageFilterFactorySpecs|FullyQualifiedName~RecentExportDirsSpecs|FullyQualifiedName~SqliteMessageWriterSpecs|FullyQualifiedName~SqliteExportReaderSpecs|FullyQualifiedName~DiscordClientDirectMessageSpecs"
       - run: dotnet test DiscordChatExporter.Gui.Tests -p:CSharpier_Bypass=true -c Release
       - name: Check compatible dependency patches
@@ -55,3 +56,51 @@ jobs:
           foreach ($file in "archive.sqlite","messages.csv","index.json","posts/10-20.md","index.html") {
             if (!(Test-Path "converted/$file")) { throw "Missing $file" }
           }
+      - name: Package verified binaries
+        run: |
+          $zip = "DiscordChatExporter.Forum.3.0.0-forum.2.win-x64.zip"
+          Copy-Item FORUM-ARCHIVE.md package
+          Compress-Archive -Path package/* -DestinationPath $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          "$hash  $zip" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Write-Host "SHA256 $hash"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: forum-release
+          path: |
+            DiscordChatExporter.Forum.3.0.0-forum.2.win-x64.zip
+            SHA256SUMS.txt
+            FORUM-ARCHIVE.md
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+  release:
+    if: github.repository == 'thetrimti-cmd/DiscordChatExporter' && github.event.head_commit.message == 'Release Forum Archive Edition 3.0.0-forum.2'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: forum-release
+      - name: Publish tested Windows app and verify public download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          zip=DiscordChatExporter.Forum.3.0.0-forum.2.win-x64.zip
+          tag=3.0.0-forum.2
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$zip"
+          gh release create "$tag" "$zip" SHA256SUMS.txt --target "$GITHUB_SHA" --latest --title "Forum Archive Edition $tag · Windows x64" --notes-file FORUM-ARCHIVE.md
+          mkdir verify
+          cd verify
+          curl --fail --location --retry 6 --retry-all-errors --retry-delay 5 --silent --show-error -o "$zip" "https://github.com/$GH_REPO/releases/download/$tag/$zip"
+          sha256sum -c ../SHA256SUMS.txt
+          unzip -tq "$zip"
+          unzip -Z1 "$zip" | grep -E '^(DiscordChatExporter.exe|ForumArchive.exe|coreclr.dll)$'
+          cat ../SHA256SUMS.txt
+          stat --printf="Public asset size %s bytes\n" "$zip"

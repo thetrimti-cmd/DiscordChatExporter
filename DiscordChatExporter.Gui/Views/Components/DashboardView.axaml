@@ -26,7 +26,7 @@
             FontSize="16"
             PasswordChar="*"
             PlaceholderText="{Binding LocalizationManager.TokenPlaceholderText}"
-            RevealPassword="{Binding $self.IsFocused}"
+            RevealPassword="False"
             Text="{Binding Token}"
             Theme="{DynamicResource SoloTextBox}"
           >
@@ -311,7 +311,7 @@
                 <Button Command="{Binding ExportCommand}" Content="Export / resume"
                         Theme="{DynamicResource MaterialFlatButton}" />
                 <Button Command="{Binding ContinueExportCommand}" Content="Only new messages"
-                        ToolTip.Tip="Append to existing exports. Use Export / resume for new posts."
+                        ToolTip.Tip="Append to existing exports, then review newly discovered forum posts."
                         Theme="{DynamicResource MaterialFlatButton}" />
               </WrapPanel>
             </StackPanel>

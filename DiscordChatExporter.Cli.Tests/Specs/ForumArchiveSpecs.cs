@@ -69,6 +69,43 @@ public class ForumArchiveSpecs
         posts[1].IsArchived.Should().BeTrue();
     }
 
+    private sealed class BotForumHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            if (Calls == 1)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            var path = request.RequestUri!.PathAndQuery;
+            var body = path switch
+            {
+                "/api/v10/users/@me" => "{}",
+                "/api/v10/guilds/1/threads/active" =>
+                    """{"threads":[{"type":11,"parent_id":"2","id":"3"},{"type":11,"parent_id":"5","id":"6"}]}""",
+                _ when path.StartsWith("/api/v10/channels/2/threads/archived/public", StringComparison.Ordinal) =>
+                    """{"threads":[{"type":11,"parent_id":"2","id":"4","thread_metadata":{"archived":true,"archive_timestamp":"2026-01-01T00:00:00Z"}}],"has_more":false}""",
+                _ => throw new InvalidOperationException("Unnecessary or private archive request")
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    [Fact]
+    public async Task Bot_reuses_guild_active_page_and_only_checks_public_archives_for_forums()
+    {
+        var handler = new BotForumHandler();
+        using var http = new HttpClient(handler);
+        var client = new DiscordClient("fixture", RateLimitPreference.RespectAll, http);
+        var forum = new Channel(new Snowflake(2), ChannelKind.GuildForum, new Snowflake(1),
+            null, "Guides", null, null, null, false, null);
+        var first = await client.DiscoverPostsAsync(forum, true, default);
+        var second = await client.DiscoverPostsAsync(forum with { Id = new Snowflake(5) }, false, default);
+        first.Select(p => p.Id.Value).Should().Equal(3UL, 4UL);
+        second.Select(p => p.Id.Value).Should().Equal(6UL);
+        handler.Calls.Should().Be(4);
+    }
+
     [Theory]
     [InlineData(ChannelKind.GuildForum)]
     [InlineData(ChannelKind.GuildMedia)]

@@ -57,7 +57,9 @@ public partial class DashboardViewModel : ViewModelBase
     private readonly object _exportProgressLock = new();
 
     private long[] _messagesReadByChannel = [];
-    private DateTimeOffset?[] _currentTimestampByChannel = [];
+    private DateTimeOffset? _progressTimestamp;
+    private long _progressTotal;
+    private int _progressCompleted;
     private bool[] _completedChannels = [];
     private long _lastRateMessagesRead;
     private double _messageRate;
@@ -350,12 +352,17 @@ public partial class DashboardViewModel : ViewModelBase
             SetDiscordClient(discord);
             _settingsService.LastToken = token;
 
-            var guilds = await discord.GetUserGuildsAsync();
+            var guilds = await discord.GetUserGuildsAsync(BeginCancelableOperation());
+            EndCancelableOperation();
 
             AvailableGuilds = guilds;
-            SelectedGuild = guilds.FirstOrDefault();
+            SelectedGuild = guilds.FirstOrDefault(g => !g.IsDirect) ?? guilds.FirstOrDefault();
 
             await PullChannelsAsync();
+        }
+        catch (OperationCanceledException) when (_operationCancellation?.IsCancellationRequested == true)
+        {
+            _snackbarManager.Notify(LocalizationManager.CancelButton);
         }
         catch (DiscordChatExporterException ex) when (!ex.IsFatal)
         {
@@ -372,6 +379,7 @@ public partial class DashboardViewModel : ViewModelBase
         }
         finally
         {
+            EndCancelableOperation();
             progress.ReportCompletion();
             IsBusy = false;
         }
@@ -789,9 +797,16 @@ public partial class DashboardViewModel : ViewModelBase
             {
                 ChannelProgressText = $"Finding posts · {i + 1}/{parents.Length} · {channels.Count:N0} found";
                 var parent = parents[i];
-                var posts = await Task.Run(async () =>
-                    await _discord!.DiscoverPostsAsync(parent, archived, ct), ct);
-                channels.AddRange(posts);
+                try
+                {
+                    var posts = await Task.Run(async () =>
+                        await _discord!.DiscoverPostsAsync(parent, archived, ct), ct);
+                    channels.AddRange(posts);
+                }
+                catch (DiscordChatExporterException ex) when (!ex.IsFatal && parents.Length > 1)
+                {
+                    _snackbarManager.Notify($"Skipped {parent.Name}: {ex.Message}");
+                }
             }
             ct.ThrowIfCancellationRequested();
             if (channels.Count == 0)
@@ -859,7 +874,9 @@ public partial class DashboardViewModel : ViewModelBase
         lock (_exportProgressLock)
         {
             _messagesReadByChannel = [];
-            _currentTimestampByChannel = [];
+            _progressTimestamp = null;
+            _progressTotal = 0;
+            _progressCompleted = 0;
             _completedChannels = [];
             _lastRateMessagesRead = 0;
             _messageRate = 0;
@@ -886,7 +903,9 @@ public partial class DashboardViewModel : ViewModelBase
         lock (_exportProgressLock)
         {
             _messagesReadByChannel = new long[channelCount];
-            _currentTimestampByChannel = new DateTimeOffset?[channelCount];
+            _progressTimestamp = null;
+            _progressTotal = 0;
+            _progressCompleted = 0;
             _completedChannels = new bool[channelCount];
             _lastRateMessagesRead = 0;
             _messageRate = 0;
@@ -908,28 +927,12 @@ public partial class DashboardViewModel : ViewModelBase
 
     private ExportProgressSnapshot SnapshotExportProgressUnderLock()
     {
-        var messagesRead = 0L;
-        var completedChannelCount = 0;
-        DateTimeOffset? currentTimestamp = null;
-
-        for (var i = 0; i < _messagesReadByChannel.Length; i++)
-        {
-            messagesRead += _messagesReadByChannel[i];
-
-            if (_currentTimestampByChannel[i] is { } timestamp)
-                currentTimestamp = timestamp;
-
-            if (_completedChannels[i])
-                completedChannelCount++;
-        }
-
         return new ExportProgressSnapshot(
-            messagesRead,
-            currentTimestamp,
-            completedChannelCount,
+            _progressTotal,
+            _progressTimestamp,
+            _progressCompleted,
             _messagesReadByChannel.Length,
-            _messagesReadByChannel.Length > 0
-                && completedChannelCount == _messagesReadByChannel.Length
+            _messagesReadByChannel.Length > 0 && _progressCompleted == _messagesReadByChannel.Length
         );
     }
 
@@ -942,11 +945,13 @@ public partial class DashboardViewModel : ViewModelBase
             if (index < 0 || index >= _messagesReadByChannel.Length)
                 return;
 
+            var prior = _messagesReadByChannel[index];
             _messagesReadByChannel[index] = Math.Max(
                 _messagesReadByChannel[index],
                 progress.MessagesRead
             );
-            _currentTimestampByChannel[index] = progress.CurrentTimestamp;
+            _progressTotal += _messagesReadByChannel[index] - prior;
+            _progressTimestamp = progress.CurrentTimestamp ?? _progressTimestamp;
 
             snapshot = SnapshotExportProgressUnderLock();
         }
@@ -977,6 +982,8 @@ public partial class DashboardViewModel : ViewModelBase
             if (index >= 0 && index < _completedChannels.Length)
             {
                 completedValidChannel = true;
+                if (!_completedChannels[index])
+                    _progressCompleted++;
                 _completedChannels[index] = true;
             }
 
@@ -1403,7 +1410,9 @@ public partial class DashboardViewModel : ViewModelBase
                 manifestsByDir[dir] = manifest;
             }
 
-            if (ManifestResume.IsAlreadyExported(manifest, dir, r.Request, cancellationToken))
+            if (manifest is not null && await Task.Run(() =>
+                    ManifestResume.IsAlreadyExported(manifest, dir, r.Request, cancellationToken),
+                    cancellationToken))
             {
                 alreadyDone.Add(r);
             }
@@ -1665,7 +1674,8 @@ public partial class DashboardViewModel : ViewModelBase
             var selectedChannelIds = selectedChannels.Select(c => c.Id).ToArray();
             var discovery = await ContinueExportDiscovery.ResolveAsync(
                 _settingsService.KnownExportDirs,
-                selectedChannelIds
+                selectedChannelIds,
+                cancellationToken
             );
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -1739,6 +1749,31 @@ public partial class DashboardViewModel : ViewModelBase
                 },
                 cancellationToken
             );
+
+            var unseen = unresolved
+                .Where(e => e.Reason == ContinueSkipReason.NoPriorExport)
+                .Select(e => selectedChannelsById[e.ChannelId])
+                .Where(c => c.Parent?.IsForum == true)
+                .ToArray();
+            if (unseen.Length > 0)
+            {
+                var prompt = _viewModelManager.GetMessageBoxViewModel(
+                    "New forum posts",
+                    $"{unseen.Length:N0} posts have no prior export. Choose export settings for them now?",
+                    "Choose settings", "Skip");
+                if (await _dialogManager.ShowDialogAsync(prompt) == true)
+                {
+                    var dialog = _viewModelManager.GetExportSetupViewModel(selectedGuild, unseen);
+                    if (await _dialogManager.ShowDialogAsync(dialog) == true)
+                    {
+                        var failed = await RunExportCoreAsync(exporter, dialog, unseen, cancellationToken);
+                        _lastExportSetup = dialog;
+                        UpdateFailedChannels(failed);
+                        unresolved.RemoveAll(e => e.Reason == ContinueSkipReason.NoPriorExport
+                            && selectedChannelsById[e.ChannelId].Parent?.IsForum == true);
+                    }
+                }
+            }
 
             var message = FormatContinueSummary(summary, unresolved.Count);
             if (!string.IsNullOrWhiteSpace(message))
@@ -1949,7 +1984,7 @@ public partial class DashboardViewModel : ViewModelBase
     )
     {
         var tempPath = Path.Combine(
-            Path.GetTempPath(),
+            target.Channel.Parent?.IsForum == true ? target.Dir : Path.GetTempPath(),
             $"{Program.Name}-continue-{Guid.NewGuid():N}{Path.GetExtension(target.FilePath)}"
         );
 
@@ -1971,6 +2006,9 @@ public partial class DashboardViewModel : ViewModelBase
                 if (target.Format is not ExportFormat.Db)
                     return new ContinueExportFileResult(true, 0, true);
             }
+
+            if (appendedResult is { MessageCount: 0 } && target.Format == ExportFormat.Json)
+                return new ContinueExportFileResult(true, 0, true);
 
             var countBefore = target.Cutoff.ExistingCount;
             var total = await RunContinuationWorkOffUiThreadAsync(
@@ -2027,8 +2065,8 @@ public partial class DashboardViewModel : ViewModelBase
             MessageFilter.Null,
             false,
             _settingsService.LastShouldFormatMarkdown,
-            false,
-            false,
+            target.Channel.Parent?.IsForum == true && _settingsService.LastShouldDownloadAssets,
+            target.Channel.Parent?.IsForum == true,
             _settingsService.Locale,
             _settingsService.IsUtcNormalizationEnabled,
             _settingsService.LastShouldFetchReactionUsers

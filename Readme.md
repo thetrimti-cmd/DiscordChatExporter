@@ -40,27 +40,29 @@ On top of upstream **DiscordChatExporter**, this fork adds:
 
 ## Forum Archive Edition
 
+[Windows setup, changes, tests and limits](FORUM-ARCHIVE.md)
+
 Designed for guide, build, patch-note and discussion archives:
 
-- **Forum posts, not empty containers:** select a forum in the GUI to export its loaded posts. Thread discovery defaults to active and archived threads; CLI exports of a forum ID likewise discover both unless active-only discovery is selected. Media channels are treated like forums.
+- **Forum posts, not empty containers:** select one or more forums, then choose **Export entire forum**. Opening a server loads channels only. **Browse posts** loads posts for the selected channels on demand. **Include archived** defaults to on for fresh installs. CLI exports of a forum ID likewise discover both unless active-only discovery is selected. Media channels are treated like forums.
 - **Faster JSON:** reaction counts remain available, but downloading every individual reactor is disabled by default. Turn on **Individual reaction users (JSON)** in advanced settings or use `--reaction-users` if that detail is needed. No Discord rate limits are bypassed.
-- **Post metadata:** JSON retains the parent channel type, archived status, and known forum starter ID. The original post and all accessible replies are exported separately per thread.
-- **Offline knowledge archive:** `tools/forum_archive.py` turns all downloaded JSON partitions into a per-post Markdown library, index and JSONL for AI analysis. It never connects to Discord and optionally copies local media. Requires Python 3.9+.
+- **Post metadata:** JSON retains the parent channel type, archived status, and known forum starter ID, post owner and applied tag IDs and names. The original post and all accessible replies are exported separately per thread.
+- **Offline knowledge archive:** `tools/forum_archive.py` turns all downloaded JSON partitions into a per-post Markdown library, index and JSONL for AI analysis. It never connects to Discord and optionally copies local media. Windows builds bundle the standalone **ForumArchive.exe**. The script requires Python 3.9+.
 - **Security/maintenance:** token persistence and automatic updates default to opt-in for fresh settings; updater targets this edition. Patched SQLite and refreshed compatible dependencies on .NET 10.
 
 ### Recommended workflow (Windows)
 
 1. Use an authorized bot with read access and message-content permission. Never share a Discord token or upload it with exports.
-2. In Settings, select **All** threads. Select the forum, then Export.
-3. Choose **JSON** with no date range or message filter, oldest first, and enable **Download assets** plus **Reuse assets**. Leave individual reaction users off. Respect all rate limits; start with parallelism 1–2.
+2. Select one or more forums, check **Include archived**, and choose **Export entire forum**.
+3. Choose **Export for AI analysis** to prepare **JSON** with no date range or message filter, oldest first, and enable **Download assets** plus **Reuse assets**. Leave individual reaction users off. Respect all rate limits; start with parallelism 1–2.
 4. Keep the JSON and media folders as the master archive. Resume/continue when you need new replies; this app does not guarantee retrospective edits or deletions are synchronized.
-5. For an AI-friendly archive, run (PowerShell):
+5. Open **ForumArchive.exe** and choose the JSON folder and a separate output folder. Alternatively, run the script in PowerShell.
 
 ```powershell
 py -3 tools/forum_archive.py "D:\DiscordExports" "D:\ForumLibrary" --copy-media
 ```
 
-The output includes `index.md`, `index.json`, `messages.jsonl`, one Markdown file per thread, and optionally local media. A missing original post is flagged rather than silently represented as complete. Remote assets are linked, not fetched by this offline helper. Keep exports private and share only content you have permission to share.
+The output includes `index.md`, `index.json`, `messages.jsonl`, Markdown and HTML per thread, `index.html`, `messages.csv`, `archive.sqlite` and optional local media. A missing original post is flagged rather than silently represented as complete. Remote assets are linked, not fetched by this offline helper. Keep exports private and share only content you have permission to share.
 
 CLI example (using the DISCORD_TOKEN environment variable containing your authorized bot token):
 

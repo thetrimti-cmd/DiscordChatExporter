@@ -371,7 +371,7 @@ public class DiscordClient(
                 count++;
             }
 
-            if (count <= 0)
+            if (count < 100)
                 yield break;
         }
     }
@@ -1107,8 +1107,13 @@ public class DiscordClient(
             if (messages.All(m => m.IsEmpty))
                 await EnsureMessageContentIntentAsync(cancellationToken);
 
+            var previousAfter = currentAfter;
             foreach (var message in messages)
             {
+                if (message.Id.Value <= currentAfter.Value)
+                    continue;
+                if (message.Id.Value > lastMessage.Id.Value)
+                    yield break;
                 firstMessage ??= message;
 
                 // Ensure that the messages are in range. Use snowflake IDs instead of
@@ -1141,7 +1146,11 @@ public class DiscordClient(
                     yield return resolvedMessage;
 
                 currentAfter = message.Id;
+                if (currentAfter.Value >= lastMessage.Id.Value)
+                    yield break;
             }
+            if (previousAfter == currentAfter)
+                throw new DiscordChatExporterException("Message page stopped advancing. Retry this post.");
         }
     }
 
@@ -1224,6 +1233,8 @@ public class DiscordClient(
             }
 
             currentBefore = messages.Last().Id;
+            if (currentBefore.Value.Value <= firstMessage.Id.Value)
+                yield break;
         }
     }
 

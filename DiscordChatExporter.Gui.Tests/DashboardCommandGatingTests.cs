@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Linq;
 using System.Reflection;
 using Avalonia.Headless.XUnit;
@@ -139,6 +143,38 @@ public sealed class DashboardCommandGatingTests
 
         vm.SelectedChannels.Should().BeEmpty();
         vm.AllChannelsSelected.Should().BeFalse();
+    }
+
+    private sealed class GuildHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            var body = request.RequestUri!.AbsolutePath switch
+            {
+                "/api/v10/users/@me" => "{}",
+                "/api/v10/guilds/1/channels" => """[{"id":"2","type":15,"guild_id":"1","position":0,"name":"Guides"}]""",
+                _ => throw new System.InvalidOperationException("Unexpected eager thread request")
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Pull_channels_never_scans_threads_even_with_all_archives_enabled()
+    {
+        var vm = CreateViewModel();
+        var handler = new GuildHandler();
+        using var http = new HttpClient(handler);
+        typeof(DashboardViewModel).GetField("_discord", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(vm, new DiscordClient("fixture", RateLimitPreference.RespectAll, http));
+        vm.SelectedGuild = new Guild(new Snowflake(1), "Test Guild", "");
+        vm.IncludeArchived = true;
+        await vm.PullChannelsCommand.ExecuteAsync(null);
+        vm.AvailableChannels.Should().ContainSingle().Which.Channel.IsForum.Should().BeTrue();
+        handler.Calls.Should().Be(2);
+        vm.IsBusy.Should().BeFalse();
     }
 
     [AvaloniaFact]

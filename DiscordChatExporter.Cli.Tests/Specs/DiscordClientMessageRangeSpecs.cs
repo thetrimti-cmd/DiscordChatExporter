@@ -16,6 +16,21 @@ namespace DiscordChatExporter.Cli.Tests.Specs;
 public sealed class DiscordClientMessageRangeSpecs
 {
     [Fact]
+    public async Task Stops_on_snapshot_id_and_deduplicates_overlapping_pages()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var first = MessageJson(new Snowflake(101), now, "guide");
+        var last = MessageJson(new Snowflake(102), now, "reply");
+        using var http = new HttpClient(new QueueHttpMessageHandler([
+            CreateUserResponse(), CreateMessagesResponse(last),
+            CreateMessagesResponse(first), CreateMessagesResponse(last, first)
+        ]));
+        var discord = new DiscordClient("fixture", RateLimitPreference.RespectAll, http);
+        var result = await CollectAsync(discord.GetMessagesAsync(new Snowflake(101)));
+        result.Select(m => m.Id.Value).Should().Equal(101UL, 102UL);
+    }
+
+    [Fact]
     public async Task Forward_message_export_excludes_the_exact_before_boundary_id()
     {
         var instant = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
