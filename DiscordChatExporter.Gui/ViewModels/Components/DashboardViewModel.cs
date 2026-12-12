@@ -101,6 +101,8 @@ public partial class DashboardViewModel : ViewModelBase
                 o => o.Count,
                 _ =>
                 {
+                    BrowsePostsCommand.NotifyCanExecuteChanged();
+                    OnPropertyChanged(nameof(HasForumSelection));
                     ExportCommand.NotifyCanExecuteChanged();
                     ContinueExportCommand.NotifyCanExecuteChanged();
                     OnPropertyChanged(nameof(AllChannelsSelected));
@@ -122,6 +124,7 @@ public partial class DashboardViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(NavigateToConversionCommand))]
     [NotifyCanExecuteChangedFor(nameof(FindDirectMessagesByUserIdCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearDirectMessageSearchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BrowsePostsCommand))]
     public partial bool IsBusy { get; set; }
 
     [ObservableProperty]
@@ -241,9 +244,10 @@ public partial class DashboardViewModel : ViewModelBase
     {
         get
         {
-            var selectedIds = GetSelectedExportableChannels().Select(c => c.Id).ToHashSet();
+            var selectedIds = SelectedChannels.Select(c => c.Channel.Id).ToHashSet();
             return _exportableChannels.Count > 0
-                && _exportableChannels.All(c => selectedIds.Contains(c.Channel.Id));
+                && _exportableChannels.All(c => selectedIds.Contains(c.Channel.Id) ||
+                    (c.Channel.Parent is { IsForum: true } p && selectedIds.Contains(p.Id)));
         }
     }
 
@@ -388,26 +392,16 @@ public partial class DashboardViewModel : ViewModelBase
             SelectedChannels.Clear();
             ClearFailedExportState();
 
+            ResetPostBrowser();
+            ResetExportProgressDisplay();
+            var ct = BeginCancelableOperation();
             var channels = new List<Channel>();
 
             // Regular channels
-            await foreach (var channel in _discord.GetGuildChannelsAsync(SelectedGuild.Id))
+            await foreach (var channel in _discord.GetGuildChannelsAsync(SelectedGuild.Id, ct))
                 channels.Add(channel);
 
-            // Threads
-            if (_settingsService.ThreadInclusionMode != ThreadInclusionMode.None)
-            {
-                await foreach (
-                    var thread in _discord.GetGuildThreadsAsync(
-                        SelectedGuild.Id,
-                        _settingsService.ThreadInclusionMode == ThreadInclusionMode.All
-                    )
-                )
-                {
-                    channels.Add(thread);
-                }
-            }
-
+            // ThreadInclusionMode is a discovery preference, never a reason to scan a guild.
             // Build a hierarchy of channels
             var channelTree = ChannelConnection.BuildTree(
                 channels
@@ -418,6 +412,10 @@ public partial class DashboardViewModel : ViewModelBase
 
             AvailableChannels = channelTree;
             SelectedChannels.Clear();
+        }
+        catch (OperationCanceledException) when (_operationCancellation?.IsCancellationRequested == true)
+        {
+            _snackbarManager.Notify(LocalizationManager.CancelButton);
         }
         catch (DiscordChatExporterException ex) when (!ex.IsFatal)
         {
@@ -434,6 +432,7 @@ public partial class DashboardViewModel : ViewModelBase
         }
         finally
         {
+            EndCancelableOperation();
             progress.ReportCompletion();
             IsBusy = false;
         }
@@ -447,7 +446,7 @@ public partial class DashboardViewModel : ViewModelBase
     {
         foreach (var connection in connections)
         {
-            if (!connection.Channel.IsCategory && !connection.Channel.IsForum)
+            if (!connection.Channel.IsCategory)
                 yield return connection;
 
             if (connection.Children.Count > 0)
@@ -709,7 +708,132 @@ public partial class DashboardViewModel : ViewModelBase
             .DistinctBy(c => c.Id)
             .ToArray();
 
-    private bool HasSelectedExportableChannels() => GetSelectedExportableChannels().Length > 0;
+    private bool HasSelectedExportableChannels() =>
+        SelectedChannels.Any(c => !c.Channel.IsCategory);
+
+    public bool HasForumSelection => SelectedChannels.Any(c => c.Channel.IsForum);
+
+    public bool IncludeArchived
+    {
+        get => _settingsService.ThreadInclusionMode == ThreadInclusionMode.All;
+        set
+        {
+            _settingsService.ThreadInclusionMode = value ? ThreadInclusionMode.All : ThreadInclusionMode.Active;
+            OnPropertyChanged();
+        }
+    }
+
+    [ObservableProperty]
+    public partial bool IsBrowsingPosts { get; set; }
+
+    [ObservableProperty]
+    public partial string? PostQuery { get; set; }
+
+    private IReadOnlyList<ChannelConnection>? _serverTree;
+    private ChannelConnection[] _postList = [];
+    private ChannelConnection[] _parents = [];
+
+    partial void OnPostQueryChanged(string? value)
+    {
+        if (!IsBrowsingPosts)
+            return;
+        var query = value?.Trim();
+        SelectedChannels.Clear();
+        AvailableChannels = string.IsNullOrEmpty(query) ? _postList :
+            _postList.Where(p => p.Channel.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || p.Channel.AppliedTags?.Values.Any(t => t.Contains(query, StringComparison.OrdinalIgnoreCase)) == true)
+                .ToArray();
+    }
+
+    private void ResetPostBrowser()
+    {
+        IsBrowsingPosts = false;
+        PostQuery = null;
+        _serverTree = null;
+        _parents = [];
+        _postList = [];
+        OnPropertyChanged(nameof(IncludeArchived));
+    }
+
+    [RelayCommand]
+    private void BackToChannels()
+    {
+        ResetExportProgressDisplay();
+        SelectedChannels.Clear();
+        AvailableChannels = _serverTree;
+        foreach (var p in _parents)
+            SelectedChannels.Add(p);
+        ResetPostBrowser();
+    }
+
+    private bool CanBrowsePosts() => !IsBusy && _discord is not null &&
+        SelectedChannels.Any(c => c.Channel.IsGuild && !c.Channel.IsThread
+            && !c.Channel.IsCategory && !c.Channel.IsVoice);
+
+    private async Task<Channel[]> ResolveSelectionAsync(bool browse, CancellationToken ct)
+    {
+        var selected = SelectedChannels.Select(c => c.Channel).ToArray();
+        var channels = new List<Channel>();
+        var archived = IncludeArchived;
+        var parents = selected.Where(c => c.IsForum || (browse && c.IsGuild && !c.IsCategory
+            && !c.IsThread && !c.IsVoice)).DistinctBy(c => c.Id).ToArray();
+        if (!browse)
+            channels.AddRange(selected.Where(c => !c.IsForum && !c.IsCategory));
+
+        try
+        {
+            for (var i = 0; i < parents.Length; i++)
+            {
+                ChannelProgressText = $"Finding posts · {i + 1}/{parents.Length} · {channels.Count:N0} found";
+                var parent = parents[i];
+                var posts = await Task.Run(async () =>
+                    await _discord!.DiscoverPostsAsync(parent, archived, ct), ct);
+                channels.AddRange(posts);
+            }
+            ct.ThrowIfCancellationRequested();
+            if (channels.Count == 0)
+                _snackbarManager.Notify("No accessible posts found. Check archive selection and permissions.");
+            return channels.DistinctBy(c => c.Id).ToArray();
+        }
+        finally
+        {
+            ChannelProgressText = null;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanBrowsePosts))]
+    private async Task BrowsePostsAsync()
+    {
+        IsBusy = true;
+        ResetExportProgressDisplay();
+        try
+        {
+            var posts = await ResolveSelectionAsync(true, BeginCancelableOperation());
+            if (posts.Length == 0)
+                return;
+
+            _parents = SelectedChannels.ToArray();
+            _serverTree = AvailableChannels;
+            _postList = posts.Select(c => new ChannelConnection(c, [])).ToArray();
+            SelectedChannels.Clear();
+            IsBrowsingPosts = true;
+            AvailableChannels = _postList;
+            ChannelProgressText = $"{posts.Length:N0} posts";
+        }
+        catch (OperationCanceledException) when (_operationCancellation?.IsCancellationRequested == true)
+        {
+            _snackbarManager.Notify(LocalizationManager.CancelButton);
+        }
+        catch (Exception ex)
+        {
+            _snackbarManager.Notify(ex.Message);
+        }
+        finally
+        {
+            EndCancelableOperation();
+            IsBusy = false;
+        }
+    }
 
     private bool CanExport() =>
         !IsBusy
@@ -748,8 +872,14 @@ public partial class DashboardViewModel : ViewModelBase
         RateLimitPauseText = null;
     }
 
+    private readonly Stopwatch _runTimer = new();
+    private long _initialBytes;
+    private bool _postRun;
+
     private void StartExportProgressRun(int channelCount)
     {
+        _runTimer.Restart();
+        _initialBytes = _discord?.MediaBytes ?? 0;
         lock (_exportProgressLock)
         {
             _messagesReadByChannel = new long[channelCount];
@@ -909,14 +1039,16 @@ public partial class DashboardViewModel : ViewModelBase
             );
         }
 
-        ChannelProgressText =
-            snapshot.ChannelCount > 1
-                ? string.Format(
-                    LocalizationManager.ChannelProgressFormat,
-                    Math.Min(snapshot.CompletedChannelCount + 1, snapshot.ChannelCount),
-                    snapshot.ChannelCount
-                )
-                : null;
+        var remaining = snapshot.ChannelCount - snapshot.CompletedChannelCount;
+        var seconds = Math.Max(0.01, _runTimer.Elapsed.TotalSeconds);
+        var bytes = (_discord?.MediaBytes ?? 0) - _initialBytes;
+        var eta = snapshot.CompletedChannelCount > 0 && remaining > 0
+            ? $" · ETA {TimeSpan.FromSeconds(seconds * remaining / snapshot.CompletedChannelCount):g}".Split('.')[0]
+            : "";
+        var speed = bytes > 0 ? $" · {bytes / seconds / 1024:N0} KiB/s media" : "";
+        ChannelProgressText = snapshot.ChannelCount > 1
+            ? $"{remaining:N0}/{snapshot.ChannelCount:N0} {(_postRun ? "posts" : "channels")} left{eta}{speed}"
+            : speed.Trim(' ', '·');
     }
 
     private async ValueTask CopyUserMessagesAsync(
@@ -998,7 +1130,9 @@ public partial class DashboardViewModel : ViewModelBase
 
         try
         {
-            var selectedChannels = GetSelectedExportableChannels();
+            var cancellationToken = BeginCancelableOperation();
+            var selectedChannels = await ResolveSelectionAsync(false, cancellationToken);
+            EndCancelableOperation();
             if (_discord is null || SelectedGuild is null || selectedChannels.Length <= 0)
                 return;
 
@@ -1008,7 +1142,7 @@ public partial class DashboardViewModel : ViewModelBase
                 return;
 
             var exporter = new ChannelExporter(_discord);
-            var cancellationToken = BeginCancelableOperation();
+            cancellationToken = BeginCancelableOperation();
 
             if (dialog.ShouldCopyUserMessages)
             {
@@ -1305,6 +1439,7 @@ public partial class DashboardViewModel : ViewModelBase
                     }
             )
             .ToArray();
+        _postRun = pairs.All(p => p.Channel.IsThread);
         StartExportProgressRun(pairs.Length);
 
         var exportStats = new ConcurrentBag<ChannelExportStats>();
@@ -1318,7 +1453,7 @@ public partial class DashboardViewModel : ViewModelBase
             pairs,
             new ParallelOptions
             {
-                MaxDegreeOfParallelism = Math.Max(1, _settingsService.ParallelLimit),
+                MaxDegreeOfParallelism = Math.Clamp(_settingsService.ParallelLimit, 1, 8),
                 CancellationToken = cancellationToken,
             },
             async (pair, cancellationToken) =>
@@ -1507,19 +1642,20 @@ public partial class DashboardViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanContinueExport))]
     private async Task ContinueExportAsync()
     {
-        var selectedChannels = GetSelectedExportableChannels();
-        if (_discord is null || SelectedGuild is null || selectedChannels.Length <= 0)
+        if (_discord is null || SelectedGuild is null)
             return;
 
         var selectedGuild = SelectedGuild;
-        var selectedChannelsById = selectedChannels.ToDictionary(c => c.Id);
-
         IsBusy = true;
         ResetExportProgressDisplay();
 
         try
         {
             var cancellationToken = BeginCancelableOperation();
+            var selectedChannels = await ResolveSelectionAsync(false, cancellationToken);
+            if (selectedChannels.Length == 0)
+                return;
+            var selectedChannelsById = selectedChannels.ToDictionary(c => c.Id);
             var selectedChannelIds = selectedChannels.Select(c => c.Id).ToArray();
             var discovery = await ContinueExportDiscovery.ResolveAsync(
                 _settingsService.KnownExportDirs,
@@ -1579,6 +1715,7 @@ public partial class DashboardViewModel : ViewModelBase
                 .ToArray();
             var pairsByTarget = pairs.ToDictionary(p => p.Target);
 
+            _postRun = targets.All(t => t.Channel.IsThread);
             StartExportProgressRun(pairs.Length);
 
             var summary = await RunContinueLoopAsync(

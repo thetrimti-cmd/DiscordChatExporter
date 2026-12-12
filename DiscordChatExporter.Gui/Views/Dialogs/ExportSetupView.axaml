@@ -103,6 +103,9 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
 
+          <Button Margin="16,2" Content="Export for AI analysis · JSON preset" Command="{Binding UseAiPresetCommand}"
+                  Theme="{DynamicResource MaterialOutlineButton}"
+                  ToolTip.Tip="Reset filters and dates. Use ForumArchive.exe on the JSON folder for Markdown and JSONL." />
           <!--  Copy user messages  -->
           <Grid
             Margin="16,8"

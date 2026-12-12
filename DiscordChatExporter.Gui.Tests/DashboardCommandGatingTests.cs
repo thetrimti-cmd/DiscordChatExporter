@@ -142,6 +142,21 @@ public sealed class DashboardCommandGatingTests
     }
 
     [AvaloniaFact]
+    public void Unexpanded_forum_is_selectable_and_exportable_without_enumerating_posts()
+    {
+        var vm = CreateViewModel();
+        Authenticate(vm);
+        vm.AvailableChannels = [new ChannelConnection(CreateChannel(10, ChannelKind.GuildForum), [])];
+        vm.SelectAllChannelsCommand.Execute(null);
+        vm.SelectedChannels.Should().ContainSingle();
+        vm.BrowsePostsCommand.CanExecute(null).Should().BeTrue();
+        vm.ExportCommand.CanExecute(null).Should().BeTrue();
+        vm.ContinueExportCommand.CanExecute(null).Should().BeTrue();
+        vm.IsBusy = true;
+        vm.BrowsePostsCommand.CanExecute(null).Should().BeFalse();
+    }
+
+    [AvaloniaFact]
     public void Selecting_a_forum_exports_its_posts_once_even_when_a_post_is_also_selected()
     {
         var vm = CreateViewModel();

@@ -112,6 +112,23 @@ public class JsonExportMergerSpecs
     }
 
     [Fact]
+    public async Task Replaying_an_overlapping_export_only_appends_distinct_messages()
+    {
+        var existing = await WriteAsync(Existing($"{MsgA},{MsgB}", 2));
+        var fresh = await WriteAsync(Existing($"{MsgB},{MsgC},{MsgC}", 3));
+        try
+        {
+            for (var i = 0; i < 2; i++)
+                (await JsonExportMerger.MergeAsync(existing, fresh, DateTimeOffset.UtcNow)).Should().Be(3);
+        }
+        finally
+        {
+            File.Delete(existing);
+            File.Delete(fresh);
+        }
+    }
+
+    [Fact]
     public async Task It_appends_new_messages_and_fixes_the_count()
     {
         var existing = await WriteAsync(Existing($"{MsgA},{MsgB}", 2));

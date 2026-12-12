@@ -7,9 +7,9 @@ public record ChannelConnection(Channel Channel, IReadOnlyList<ChannelConnection
 {
     public static IReadOnlyList<ChannelConnection> BuildTree(IReadOnlyList<Channel> channels)
     {
+        var children = channels.Where(c => c.Parent is not null).ToLookup(c => c.Parent!.Id);
         IReadOnlyList<ChannelConnection> GetChildren(Channel parent) =>
-            channels
-                .Where(c => c.Parent?.Id == parent.Id)
+            children[parent.Id]
                 .Select(c => new ChannelConnection(c, GetChildren(c)))
                 .ToArray();
 

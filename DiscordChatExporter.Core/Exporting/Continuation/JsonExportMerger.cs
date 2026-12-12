@@ -126,6 +126,13 @@ public static class JsonExportMerger
                 case "messageCount":
                     break; // drop; recomputed below
 
+                case "channel" when newRoot.TryGetProperty("channel", out var fresh)
+                    && fresh.ValueKind == JsonValueKind.Object
+                    && fresh.TryGetProperty("starterMessageId", out _)
+                    && GetIdKey(property.Value) == GetIdKey(fresh):
+                    writer.WritePropertyName("channel");
+                    fresh.WriteTo(writer);
+                    break;
                 case "messages":
                     if (property.Value.ValueKind != JsonValueKind.Array)
                         throw new InvalidExportException(
@@ -134,13 +141,16 @@ public static class JsonExportMerger
 
                     writer.WritePropertyName("messages");
                     writer.WriteStartArray();
+                    var seen = new HashSet<string>();
                     foreach (var message in property.Value.EnumerateArray())
                     {
                         cancellationToken.ThrowIfCancellationRequested();
+                        if (message.ValueKind == JsonValueKind.Object && GetIdKey(message) is { } id && !seen.Add(id))
+                            continue;
                         message.WriteTo(writer);
                         total++;
                     }
-                    total += AppendNewMessages(newRoot, writer, cancellationToken);
+                    total += AppendNewMessages(newRoot, writer, seen, cancellationToken);
                     writer.WriteEndArray();
                     wroteMessages = true;
                     break;
@@ -180,6 +190,7 @@ public static class JsonExportMerger
     private static long AppendNewMessages(
         JsonElement newRoot,
         Utf8JsonWriter writer,
+        HashSet<string> seen,
         CancellationToken cancellationToken
     )
     {
@@ -198,6 +209,8 @@ public static class JsonExportMerger
         foreach (var message in messages.EnumerateArray())
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (message.ValueKind == JsonValueKind.Object && GetIdKey(message) is { } id && !seen.Add(id))
+                continue;
             message.WriteTo(writer);
             count++;
         }

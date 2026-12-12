@@ -155,6 +155,22 @@ public partial class ExportSetupViewModel(
     }
 
     [RelayCommand]
+    private void UseAiPreset()
+    {
+        if (SelectedFormat != ExportFormat.Json && IsSingleChannel)
+            OutputPath = null;
+        SelectedFormat = ExportFormat.Json;
+        ShouldFormatMarkdown = false;
+        ShouldFetchReactionUsers = false;
+        ShouldReuseAssets = true;
+        IsReverseMessageOrder = false;
+        MessageFilterValue = null;
+        PartitionLimitValue = null;
+        AfterDate = BeforeDate = null;
+        IsAdvancedSectionDisplayed = true;
+    }
+
+    [RelayCommand]
     private async Task ShowOutputPathPromptAsync()
     {
         if (IsSingleChannel)

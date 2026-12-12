@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -22,6 +25,48 @@ public class ForumArchiveSpecs
             HttpRequestMessage request,
             CancellationToken cancellationToken
         ) => throw new InvalidOperationException($"Unexpected API request: {request.RequestUri}");
+    }
+
+    private sealed class ForumHandler : HttpMessageHandler
+    {
+        public List<string> Calls { get; } = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.PathAndQuery;
+            Calls.Add(path);
+            var json = path switch
+            {
+                "/api/v10/users/@me" => "{}",
+                "/api/v10/guilds/1/channels" =>
+                    """[{"id":"2","guild_id":"1","position":0,"name":"Builds","type":15,"available_tags":[{"id":"8","name":"Mage"}]},{"id":"5","guild_id":"1","position":1,"type":15}]""",
+                _ when path.StartsWith("/api/v10/channels/2/threads/search", StringComparison.Ordinal)
+                    && path.Contains("archived=true", StringComparison.Ordinal) =>
+                    """{"has_more":false,"threads":[{"id":"3","type":11},{"id":"4","type":11,"thread_metadata":{"archived":true}}]}""",
+                _ when path.StartsWith("/api/v10/channels/2/threads/search", StringComparison.Ordinal) =>
+                    """{"has_more":false,"threads":[{"id":"3","type":11,"applied_tags":["8"],"owner_id":"7"}]}""",
+                _ => throw new InvalidOperationException("Unexpected route")
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        }
+    }
+
+    [Fact]
+    public async Task Guild_browsing_and_repeated_discovery_only_request_selected_forum_once()
+    {
+        var handler = new ForumHandler();
+        using var http = new HttpClient(handler);
+        var client = new DiscordClient("fixture", RateLimitPreference.RespectAll, http);
+        var guild = new Snowflake(1);
+        var parents = await client.GetGuildChannelsAsync(guild).ToArrayAsync();
+        await client.GetGuildChannelsAsync(guild).ToArrayAsync();
+        handler.Calls.Should().Equal("/api/v10/users/@me", "/api/v10/guilds/1/channels");
+        var posts = await client.DiscoverPostsAsync(parents[0], true, default);
+        await client.DiscoverPostsAsync(parents[0], true, default);
+        handler.Calls.Should().HaveCount(4);
+        posts.Select(p => p.Id.Value).Should().Equal(3UL, 4UL);
+        posts[0].AppliedTags!["8"].Should().Be("Mage");
+        posts[0].OwnerId.Should().Be("7");
+        posts[1].IsArchived.Should().BeTrue();
     }
 
     [Theory]

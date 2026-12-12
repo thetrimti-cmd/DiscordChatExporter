@@ -273,6 +273,58 @@ public class RateLimitSpecs
         await act.Should().ThrowAsync<DiscordChatExporterException>();
     }
 
+    [Fact]
+    public async Task Exhausted_success_waits_only_on_the_next_request_for_that_resource()
+    {
+        var exhausted = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        exhausted.Headers.Add("X-RateLimit-Remaining", "0");
+        exhausted.Headers.Add("X-RateLimit-Reset-After", "5.25");
+        exhausted.Headers.Add("X-RateLimit-Bucket", "messages");
+        using var http = new HttpClient(new QueueHttpMessageHandler([
+            exhausted, new HttpResponseMessage(HttpStatusCode.OK), new HttpResponseMessage(HttpStatusCode.OK)
+        ]));
+        var scheduler = new RequestScheduler();
+        var waits = new List<TimeSpan>();
+        async Task Request(int channel, int offset)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"https://discord.com/api/v10/channels/{channel}/messages?after={offset}");
+            using var result = await scheduler.SendAsync(http, request, true,
+                (time, _) => { waits.Add(time); return default; }, (_, _) => { }, default);
+        }
+        await Request(1, 0);
+        await Request(2, 0);
+        waits.Should().BeEmpty();
+        await Request(1, 100);
+        waits.Should().ContainSingle().Which.Should().BeGreaterThan(TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task Global_json_retry_after_blocks_other_channels_and_is_cancellable()
+    {
+        using var http = new HttpClient(new QueueHttpMessageHandler([
+            new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent("""{"retry_after":3.75,"global":true}""")
+            }
+        ]));
+        var scheduler = new RequestScheduler();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://discord.com/api/v10/channels/1/messages");
+        TimeSpan actual = default;
+        using var response = await scheduler.SendAsync(http, request, true,
+            (_, _) => default, (time, _) => actual = time, default);
+        actual.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(3.75));
+        using var next = new HttpRequestMessage(HttpMethod.Get, "https://discord.com/api/v10/channels/2/messages");
+        using var cancel = new CancellationTokenSource();
+        var act = async () => await scheduler.SendAsync(http, next, true, (_, ct) =>
+        {
+            cancel.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return default;
+        }, (_, _) => { }, cancel.Token);
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     private static HttpResponseMessage CreateRateLimitResponse(TimeSpan retryAfter)
     {
         var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);

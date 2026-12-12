@@ -294,6 +294,27 @@
                 </materialStyles:Card>
               </Grid>
             </Border>
+            <StackPanel DockPanel.Dock="Top" IsVisible="{Binding !IsDirectMessagesGuildSelected}" Margin="8,2" Spacing="2">
+              <WrapPanel IsVisible="{Binding !IsBrowsingPosts}">
+                <Button Command="{Binding BrowsePostsCommand}" Content="Browse posts"
+                        Theme="{DynamicResource MaterialFlatButton}" />
+                <CheckBox IsChecked="{Binding IncludeArchived}" Content="Include archived" Margin="8,0" />
+                <Button Command="{Binding ExportCommand}" Content="Export entire forum"
+                        IsVisible="{Binding HasForumSelection}" Theme="{DynamicResource MaterialFlatButton}" />
+              </WrapPanel>
+              <Grid IsVisible="{Binding IsBrowsingPosts}" ColumnDefinitions="Auto,*">
+                <Button Command="{Binding BackToChannelsCommand}" Content="Back to channels"
+                        Theme="{DynamicResource MaterialFlatButton}" />
+                <TextBox Grid.Column="1" Text="{Binding PostQuery}" PlaceholderText="Filter by title or tag" />
+              </Grid>
+              <WrapPanel>
+                <Button Command="{Binding ExportCommand}" Content="Export / resume"
+                        Theme="{DynamicResource MaterialFlatButton}" />
+                <Button Command="{Binding ContinueExportCommand}" Content="Only new messages"
+                        ToolTip.Tip="Append to existing exports. Use Export / resume for new posts."
+                        Theme="{DynamicResource MaterialFlatButton}" />
+              </WrapPanel>
+            </StackPanel>
             <TreeView
               x:Name="AvailableChannelsTreeView"
               ItemsSource="{Binding AvailableChannels}"
@@ -365,6 +386,7 @@
 
                     <!--  Channel name  -->
                     <StackPanel Grid.Column="1" Margin="0,7" Spacing="0">
+                      <TextBlock IsVisible="{Binding Channel.IsForum}" FontSize="11" Text="FORUM" />
                       <TextBlock FontSize="14" Text="{Binding Channel.Name, Mode=OneWay}" />
                       <TextBlock
                         FontSize="10"
